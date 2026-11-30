@@ -1,9 +1,11 @@
 export declare const name: "3draft";
-export declare const version = "26.11.30002";
+export declare const version = "26.11.30003";
 export type { Vec3, Face, Mesh, Axes, ViewName, ViewSpec, Fit, Camera, Hit, Mark } from './types.js';
 export { box, extrude, merge, rotate, bounds, faceNormal, faceCenter } from './mesh.js';
 export type { BoxOptions } from './mesh.js';
 export { validate } from './check.js';
+export { findCoplanar, fixCoplanar } from './coplanar.js';
+export type { CoplanarOptions, CoplanarOverlap, CoplanarFix, FaceRef } from './coplanar.js';
 export { boolean, union, subtract, intersect, health, splitParts } from './csg.js';
 export { bevel } from './bevel.js';
 export type { BevelResult } from './bevel.js';
