@@ -16,7 +16,7 @@ The owner is Hungarian and talks to the assistant in Hungarian; code, comments, 
 
 ### Layout
 
-- `src/*.ts` engine, one concern per file, a `*.test.ts` beside it: `mesh/vec/types` (data), `edit` (`reshape`, `moveVertexSet`, `extrudeFace`, `outlineOf`), `saw`, `csg` (booleans), `bevel`, `lathe`, `text` (stroke font -> solid letters), `pick` (+ WASM kernel from `kernel/pick.hexaw`), `camera`, `svg`/`gpu`/`gl` renderers, `check` (`validate`, `health`), `material`, `place`, `wire`, `rig` (humanoid skeleton and weights read off a shape, `posed`, `walkPose`: README "Moving a humanoid"; the viewer's pose mode `J` uses it). Everything public is exported from `src/index.ts`.
+- `src/*.ts` engine, one concern per file, a `*.test.ts` beside it: `mesh/vec/types` (data), `edit` (`reshape`, `moveVertexSet`, `extrudeFace`, `outlineOf`), `saw`, `csg` (booleans), `bevel`, `lathe`, `text` (stroke font -> solid letters), `pick` (+ WASM kernel from `kernel/pick.hexaw`), `camera`, `svg`/`gpu`/`gl` renderers, `check` (`validate`, `health`), `material`, `place`, `wire`, `rig` (humanoid skeleton and weights read off a shape, `posed`, `walkPose`: ENGINE.md "Moving a humanoid"; the viewer's pose mode `J` uses it). Everything public is exported from `src/index.ts`.
 - `dist/` is **committed** (the viewer and jsDelivr read it). Never edit it by hand; `npm run build` makes it.
 - `app/index.html` the whole viewer in one file (inline module script, no bundler). `app/help.md` is the in-app help page (Markdown). `app/serve.js` a localhost static server.
 - `examples/` generator scripts and `*.scene.json` scenes; `mcp/` an MCP server that lets an LLM build live in the viewer; `tools/blend` Blender helpers.
@@ -40,7 +40,7 @@ npm run app      # viewer at http://localhost:5173/app/
 2. Commit and push `main`. Commit messages are short and end with the attribution lines your session was given (`Co-Authored-By: ...`, `Claude-Session: ...`).
 3. In `Spider-Paint`: `git pull`, `node scripts/sync.mjs ../3draft` (check it prints `Spider Paint <- 3Draft <hash>`), raise `CACHE` in `sw.js` by one, commit, push `master`.
 4. If `sync.mjs` stops with `step "..." did not match`, you changed a line the sync rewrites: fix the step in `Spider-Paint/scripts/sync.mjs`, never hand-edit its `index.html`.
-5. Document user-visible features in `app/help.md` and a section below; engine API in the README.
+5. Document user-visible features in `app/help.md` and a section below; engine API in ENGINE.md.
 
 ### How the viewer is organised (`app/index.html`)
 
@@ -71,7 +71,7 @@ dramatic lighting. Spider's LARK–4C accident uses these capabilities.
 ---
 
 
-The viewer is the human side of 3Draft: a person and an AI look at, and edit, the same scene. The engine is described in the [README](README.md); this page is only about the app.
+The viewer is the human side of 3Draft: a person and an AI look at, and edit, the same scene. The engine is described in [ENGINE.md](ENGINE.md); this page is only about the app.
 
 ```sh
 npm run app     # http://localhost:5173/app/   (repo only, not in the npm package)
@@ -173,7 +173,7 @@ Select two objects (`B`, Shift adds the second), then the **bool** button (SYS g
 
 The result is a new object named like `A-B` and it replaces both operands; `U` brings the two originals back and removes the result. (`O` no longer does this.)
 
-The math is the engine's `boolean(a, b, op)` (README, part 1). Only closed parts are calculated: a part that is not a closed solid (a surface, a box without a bottom) is left out, and a union keeps it as it is. The status line under the picture is the **health check** of the object under the cross: `solid`, `N of M parts closed · K faces open`, or `no closed part`. Each object needs at least one **closed solid with outward faces**; with none, the reason shows in the dialog. With messy data (coincident faces) the result can come out open; the engine's `validate` says so.
+The math is the engine's `boolean(a, b, op)` (ENGINE.md). Only closed parts are calculated: a part that is not a closed solid (a surface, a box without a bottom) is left out, and a union keeps it as it is. The status line under the picture is the **health check** of the object under the cross: `solid`, `N of M parts closed · K faces open`, or `no closed part`. Each object needs at least one **closed solid with outward faces**; with none, the reason shows in the dialog. With messy data (coincident faces) the result can come out open; the engine's `validate` says so.
 
 ## Materials (`P`)
 
