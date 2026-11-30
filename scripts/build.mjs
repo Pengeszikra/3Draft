@@ -3,7 +3,7 @@
 //   node scripts/build.mjs            build
 //   node scripts/build.mjs --check    fail when dist/ is out of date (nothing is written)
 //
-// Steps: every |> in a source is desugared to plain calls (scripts/pipe.mjs) into .build/src, then
+// Steps: shaders/*.wgsl into src/shaders.ts (scripts/build-shaders.mjs), every |> in a source is desugared to plain calls (scripts/pipe.mjs) into .build/src, then
 // the TypeScript compiler type checks that and emits the JavaScript and the declaration files.
 // TypeScript is found through TYPESCRIPT (path to typescript.js), the `typescript` package, or a
 // global install, like hexaw-core.js is found for the kernel build.
@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, dirname, relative } from 'node:path';
 import { desugarPipes } from './pipe.mjs';
+import { buildShaders } from './build-shaders.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const SRC = join(root, 'src');
@@ -94,6 +95,14 @@ export const compile = async () => {
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // shaders/*.wgsl -> src/shaders.ts first (in --check: only compared)
+  if (!buildShaders({ check: process.argv.includes('--check') })) {
+    if (process.argv.includes('--check')) {
+      console.error('src/shaders.ts is out of date: run npm run build');
+      process.exit(1);
+    }
+    console.log('shaders/*.wgsl -> src/shaders.ts');
+  }
   const { files, diagnostics } = await compile();
   if (diagnostics.length) {
     console.error(diagnostics.join('\n'));
