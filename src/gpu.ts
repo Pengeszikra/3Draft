@@ -243,7 +243,7 @@ export const buildEdges = (mesh: Mesh, crease = 0): Float32Array => {
   const keep = new Map<number, boolean>();
   const order: number[] = [];
   const cos = Math.cos((crease * Math.PI) / 180);
-  const normals = crease > 0 ? mesh.faces.map((f) => faceNormal(f.v.map((i) => mesh.positions[i]))) : [];
+  const normals = crease > 0 ? mesh.faces.map((f) => norm(faceNormal(f.v.map((i) => mesh.positions[i])))) : [];
   const tone = (f: Mesh['faces'][number]) => f.mat ?? f.color ?? '';
   mesh.faces.forEach((f, fi) =>
     f.v.forEach((a, i) => {

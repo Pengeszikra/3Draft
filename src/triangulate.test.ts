@@ -115,7 +115,7 @@ test('buildEdges with a crease keeps the outline of a faceted cylinder, not ever
   const positions: [number, number, number][] = [];
   for (let i = 0; i < seg; i++) {
     const a = (i / seg) * Math.PI * 2;
-    positions.push([Math.cos(a), 0, Math.sin(a)], [Math.cos(a), 1, Math.sin(a)]);
+    positions.push([3 * Math.cos(a), 0, 3 * Math.sin(a)], [3 * Math.cos(a), 2, 3 * Math.sin(a)]); // facets bigger than 1: the normals must be unit
   }
   const faces = [];
   for (let i = 0; i < seg; i++) {

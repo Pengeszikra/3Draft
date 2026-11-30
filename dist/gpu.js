@@ -100,7 +100,7 @@ export const buildEdges = (mesh, crease = 0) => {
     const keep = new Map();
     const order = [];
     const cos = Math.cos((crease * Math.PI) / 180);
-    const normals = crease > 0 ? mesh.faces.map((f) => faceNormal(f.v.map((i) => mesh.positions[i]))) : [];
+    const normals = crease > 0 ? mesh.faces.map((f) => norm(faceNormal(f.v.map((i) => mesh.positions[i])))) : [];
     const tone = (f) => f.mat ?? f.color ?? '';
     mesh.faces.forEach((f, fi) => f.v.forEach((a, i) => {
         const b = f.v[(i + 1) % f.v.length];
