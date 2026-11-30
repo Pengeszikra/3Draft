@@ -182,10 +182,21 @@ export declare const MAX_LIGHTS = 16;
  */
 export declare const sceneLights: (mesh: Mesh, parts?: Mesh[], palette?: Palette, skin?: GpuSkin) => Float32Array;
 /**
+ * The WebGPU depth buffer: 32-bit float, reversed (the near plane at 1, the far plane at 0, cleared to 0, nearer = greater).
+ * A float has most of its precision near 0, and the usual projection crowds every distance near 1: reversed, the two
+ * cancel and the depth keeps about the same relative precision at every distance (faces 1 cm apart still part at a
+ * kilometre, where depth24plus with the near plane at 3 cm lost them at ~100 m: z-fighting).
+ */
+export declare const DEPTH_FORMAT = "depth32float";
+/** A view-projection with its depth reversed: z/w becomes 1 - z/w (the near plane 1, the far plane 0); x, y and w stay. */
+export declare const reverseZ: (m: ArrayLike<number>) => Float32Array;
+/**
  * Column-major 4x4 matrix (for WebGPU, z in 0..1) that maps world points exactly
  * like camera.project(): the same pixels, plus a depth between near and far.
  */
 export declare const viewProjection: (cam: Camera, near?: number, far?: number) => Float32Array;
+/** The reversed view-projection the WebGPU renderer draws with (see DEPTH_FORMAT). */
+export declare const reversedViewProjection: (cam: Camera, near?: number, far?: number) => Float32Array;
 /**
  * Near plane for a scene seen from `cam`: the usual 0.03, unless everything is very far (a galaxy seen from outside, the
  * nearest point thousands of units away), where a near plane that close would leave no depth precision at all.

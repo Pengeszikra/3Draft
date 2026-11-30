@@ -1,5 +1,5 @@
 export declare const name: "3draft";
-export declare const version = "26.11.30003";
+export declare const version = "26.11.30004";
 export type { Vec3, Face, Mesh, Axes, ViewName, ViewSpec, Fit, Camera, Hit, Mark } from './types.js';
 export { box, extrude, merge, rotate, bounds, faceNormal, faceCenter } from './mesh.js';
 export type { BoxOptions } from './mesh.js';
@@ -30,7 +30,7 @@ export type { Joint as MechJoint, JointSpec, JointType, JointNow, Rigid, M3 } fr
 export type { StandOptions, Frame } from './place.js';
 export { paintOrder } from './order.js';
 export type { PaintItem } from './order.js';
-export { createGpu, viewProjection, buildVertices, cornerNormals, buildInstances, buildSkinVertices, MAX_BONES, SKIN_FLOATS, buildScreenQuads, SCREEN_FLOATS, defaultLight, defaultMaterial, mul4 } from './gpu.js';
+export { createGpu, viewProjection, reversedViewProjection, reverseZ, DEPTH_FORMAT, buildVertices, cornerNormals, buildInstances, buildSkinVertices, MAX_BONES, SKIN_FLOATS, buildScreenQuads, SCREEN_FLOATS, defaultLight, defaultMaterial, mul4 } from './gpu.js';
 export { createGl } from './gl.js';
 export type { Gpu, GpuLight, GpuMaterial, GpuRenderOptions, GpuSkin, GpuScreen, GpuXrEye, Instance, Pixels } from './gpu.js';
 export { renderView, renderViews, renderSheet } from './svg.js';

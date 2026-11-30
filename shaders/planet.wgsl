@@ -1,6 +1,6 @@
 // 3Draft's planet shader (WebGPU): a sphere ray-traced per pixel on a screen quad (entry points vsp / fsp).
 // Uniforms: the inverse of the rotation-only view-projection (pixel -> ray), the rotation-only view-projection
-// (hit -> depth), x: pixels wide, y: high, z: log depth constant (0: the usual depth).
+// (hit -> depth, reversed: near 1, far 0), x: pixels wide, y: high, z: log depth constant (0: the usual depth).
 // The source of truth: scripts/build.mjs puts it into src/shaders.ts (PLANET_WGSL); GLSL twin: PLANET_GLSL_* in src/planet.ts.
 struct PU { inv : mat4x4<f32>, vp : mat4x4<f32>, res : vec4<f32> };
 @group(0) @binding(0) var<uniform> pu : PU;
@@ -94,7 +94,8 @@ fn surf(n : vec3<f32>, lp : vec3<f32>, view : vec3<f32>, i : POut) -> vec3<f32> 
 struct PFrag { @location(0) c : vec4<f32>, @builtin(frag_depth) d : f32 };
 fn pdepth(p : vec3<f32>) -> f32 {
   let k = pu.vp * vec4<f32>(p, 1.0);
-  if (pu.res.z > 0.0) { return clamp(log2(max(1e-6, pu.res.z * k.w + 1.0)) / log2(pu.res.z * 1e12 + 1.0), 0.0, 1.0); }
+  // reversed depth like the scene's (gpu.ts DEPTH_FORMAT): near 1, far 0; pu.vp is already reversed
+  if (pu.res.z > 0.0) { return clamp(1.0 - log2(max(1e-6, pu.res.z * k.w + 1.0)) / log2(pu.res.z * 1e12 + 1.0), 0.0, 1.0); }
   return clamp(k.z / k.w, 0.0, 1.0);
 }
 @fragment fn fsp(i : POut) -> PFrag {

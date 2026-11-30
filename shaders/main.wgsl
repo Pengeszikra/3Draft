@@ -21,7 +21,8 @@ struct U {
 // logarithmic depth (u.eye.w = 1 / the smallest distance that needs depth; 0: the usual depth from the projection)
 fn ld(p0 : vec4<f32>) -> vec4<f32> {
   var p = p0;
-  if (u.eye.w > 0.0) { p.z = log2(max(1e-6, u.eye.w * p.w + 1.0)) / log2(u.eye.w * 1e12 + 1.0) * p.w; }
+  // the depth is reversed (gpu.ts DEPTH_FORMAT): near 1, far 0
+  if (u.eye.w > 0.0) { p.z = (1.0 - log2(max(1e-6, u.eye.w * p.w + 1.0)) / log2(u.eye.w * 1e12 + 1.0)) * p.w; }
   return p;
 }
 struct Bones { r : array<vec4<f32>, 192>, emission : array<vec4<f32>, 16> }; // three rows per joint (MAX_BONES = 64 in gpu.ts), then emission gains
@@ -118,10 +119,11 @@ struct IIn {
   return o;
 }
 
-// the edge lines: 1 pixel, nudged a hair towards the eye so they win against the faces they lie on
+// the edge lines: 1 pixel, nudged a hair towards the eye so they win against the faces they lie on (the depth is reversed and
+// about 1 / distance, so a relative nudge is the same small step at every distance)
 @vertex fn vsl(@location(0) pos : vec3<f32>) -> @builtin(position) vec4<f32> {
   var p = ld(u.vp * vec4<f32>(pos, 1.0));
-  p.z = p.z - 0.0002 * p.w;
+  p.z = min(p.z * 1.0003, p.w);
   return p;
 }
 @fragment fn fsl() -> @location(0) vec4<f32> {

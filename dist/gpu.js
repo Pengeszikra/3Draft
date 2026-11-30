@@ -228,20 +228,38 @@ export const sceneLights = (mesh, parts, palette, skin) => {
 };
 const FLOATS = 14; // position(3) normal(3) color(3) material(4: metal, rough, alpha, emit) soft(1)
 /**
+ * The WebGPU depth buffer: 32-bit float, reversed (the near plane at 1, the far plane at 0, cleared to 0, nearer = greater).
+ * A float has most of its precision near 0, and the usual projection crowds every distance near 1: reversed, the two
+ * cancel and the depth keeps about the same relative precision at every distance (faces 1 cm apart still part at a
+ * kilometre, where depth24plus with the near plane at 3 cm lost them at ~100 m: z-fighting).
+ */
+export const DEPTH_FORMAT = 'depth32float';
+/** A view-projection with its depth reversed: z/w becomes 1 - z/w (the near plane 1, the far plane 0); x, y and w stay. */
+export const reverseZ = (m) => {
+    const r = Array.from(m);
+    for (let c = 0; c < 4; c++)
+        r[c * 4 + 2] = m[c * 4 + 3] - m[c * 4 + 2]; // (in doubles when m is: pass a plain array)
+    return Float32Array.from(r);
+};
+/**
  * Column-major 4x4 matrix (for WebGPU, z in 0..1) that maps world points exactly
  * like camera.project(): the same pixels, plus a depth between near and far.
  */
-export const viewProjection = (cam, near = 0.03, far = 1e9) => {
+export const viewProjection = (cam, near = 0.03, far = 1e9) => Float32Array.from(viewProjection64(cam, near, far));
+/** viewProjection in doubles (reverseZ subtracts two of its rows: in float32 the camera's distance from the origin would swamp the near plane). */
+const viewProjection64 = (cam, near = 0.03, far = 1e9) => {
     const kk = cam.k / (cam.size / 2);
     const row = (v, s) => [v[0] * s, v[1] * s, v[2] * s, -dot(v, cam.eye) * s];
     const a = cam.ortho ? 1 / (far - near) : far / (far - near);
     const zr = row(cam.f, a);
     zr[3] -= a * near;
     const rows = [row(cam.r, kk), row(cam.u, kk), zr, cam.ortho ? [0, 0, 0, 1] : row(cam.f, 1)];
-    const m = new Float32Array(16);
+    const m = new Array(16);
     rows.forEach((r, i) => r.forEach((v, j) => (m[j * 4 + i] = v)));
     return m;
 };
+/** The reversed view-projection the WebGPU renderer draws with (see DEPTH_FORMAT). */
+export const reversedViewProjection = (cam, near = 0.03, far = 1e9) => reverseZ(viewProjection64(cam, near, far));
 /**
  * Near plane for a scene seen from `cam`: the usual 0.03, unless everything is very far (a galaxy seen from outside, the
  * nearest point thousands of units away), where a near plane that close would leave no depth precision at all.
@@ -494,7 +512,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
         },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
         // see-through faces (alpha < 1) are blended over what is behind them: they test depth but do not write it
-        depthStencil: { format: 'depth24plus', depthWriteEnabled: !glass, depthCompare: 'less' },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: !glass, depthCompare: 'greater' },
         multisample: { count: sampleCount },
     });
     const pipeline = make('vs', [meshLayout]);
@@ -520,7 +538,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
         },
         fragment: { module, entryPoint: 'fsq', targets: [{ format }] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
-        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'greater' },
         multisample: { count: sampleCount },
     });
     const holePipeline = device.createRenderPipeline({
@@ -532,7 +550,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
         },
         fragment: { module, entryPoint: 'fsh', targets: [{ format }] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
-        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'greater' },
         multisample: { count: sampleCount },
     });
     const screenSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -552,7 +570,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
             targets: [{ format, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }],
         },
         primitive: { topology: 'line-list' },
-        depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'greater-equal' },
         multisample: { count: sampleCount },
     });
     const markPipeline = device.createRenderPipeline({
@@ -580,7 +598,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
             targets: [{ format, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }],
         },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
-        depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'always' },
         multisample: { count: sampleCount },
     });
     const uniforms = device.createBuffer({ size: 800, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -625,7 +643,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
         vertex: { module: planetModule, entryPoint: 'vsp', buffers: [{ arrayStride: PLANET_FLOATS * 4, stepMode: 'instance', attributes: Array.from({ length: 9 }, (_, k) => ({ shaderLocation: k, offset: k * 16, format: 'float32x4' })) }] },
         fragment: { module: planetModule, entryPoint: 'fsp', targets: [{ format, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
-        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'greater' },
         multisample: { count: sampleCount },
     });
     let planetBuffer = null;
@@ -655,7 +673,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
         canvas.height = n;
         depth?.destroy();
         color?.destroy();
-        depth = device.createTexture({ size: [n, n], format: 'depth24plus', sampleCount, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+        depth = device.createTexture({ size: [n, n], format: DEPTH_FORMAT, sampleCount, usage: GPUTextureUsage.RENDER_ATTACHMENT });
         color = sampleCount > 1 ? device.createTexture({ size: [n, n], format, sampleCount, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : null;
     };
     const draw = (mesh, view, { size = 400, fit, background = [0.98, 0.98, 0.97], transparent = false, light = {}, material = {}, palette, dpr = globalThis.devicePixelRatio || 1, instances, parts, tonemap = false, smooth = false, studio = false, edges = false, marks, unlit = false, glow = false, skin, screens, logDepth = 0, planets } = {}, readback = false) => {
@@ -808,7 +826,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
         const rig = (f, r, up) => norm([0, 1, 2].map((k) => -cam.f[k] * f + cam.r[k] * r + cam.u[k] * up));
         const S = studio ? { fill: 0.4, rim: 1, ...(studio === true ? {} : studio) } : null;
         const u = new Float32Array(52 + MAX_LIGHTS * 8 + 20);
-        u.set(viewProjection(cam, nearPlane(cam, mesh)), 0);
+        u.set(reversedViewProjection(cam, nearPlane(cam, mesh)), 0); // reversed depth (DEPTH_FORMAT)
         u.set(viewProjection({ ...cam, eye: [0, 0, 0] }, nearPlane(cam, mesh)), 52 + MAX_LIGHTS * 8); // the marks' eye-centred matrix
         u.set([cam.ortho ? 0 : cam.k * (px / size), 0, 0, 0], 52 + MAX_LIGHTS * 8 + 16);
         u.set([...(S ? rig(0.7, -0.5, 0.6) : norm(L.direction)), unlit ? 1 : 0], 16);
@@ -828,7 +846,8 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
         device.queue.writeBuffer(uniforms, 0, u);
         planetCount = 0;
         if (planets?.length && !cam.ortho) {
-            const vpRot = viewProjection({ ...cam, eye: [0, 0, 0] }, nearPlane(cam, mesh));
+            const camRot = { ...cam, eye: [0, 0, 0] };
+            const vpRot = viewProjection(camRot, nearPlane(cam, mesh));
             const inv = inv4(vpRot);
             const pi = inv ? planetInstances(planets, cam.eye, vpRot) : null;
             if (pi?.count && inv) {
@@ -840,7 +859,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
                 device.queue.writeBuffer(planetBuffer, 0, pi.data);
                 const pu = new Float32Array(36);
                 pu.set(inv, 0);
-                pu.set(vpRot, 16);
+                pu.set(reversedViewProjection(camRot, nearPlane(cam, mesh)), 16); // the depth matrix, reversed like the scene's (the ray matrix `inv` stays the usual one)
                 pu.set([px, px, logDepth > 0 ? logDepth : 0, 0], 32);
                 device.queue.writeBuffer(planetUniforms, 0, pu);
                 planetCount = pi.count;
@@ -907,7 +926,7 @@ export const createGpu = async (canvas, { sampleCount = 4, onError } = {}) => {
                     storeOp: color ? 'discard' : 'store',
                 },
             ],
-            depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+            depthStencilAttachment: { view: depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
         });
         if (vertexCount) {
             pass.setPipeline(pipeline);

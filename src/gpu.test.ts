@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { box, merge, makeCamera, orbit, project, bounds } from './index.js';
 import type { ViewName } from './index.js';
-import { viewProjection, buildVertices, buildInstances, cornerNormals } from './gpu.js';
+import { viewProjection, reverseZ, reversedViewProjection, DEPTH_FORMAT, buildVertices, buildInstances, cornerNormals } from './gpu.js';
 
 const apply = (m, p) => {
   const c = [0, 1, 2, 3].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
@@ -40,6 +40,45 @@ test('nearer points get a smaller GPU depth', () => {
     const zb = apply(m, [0, 0, -0.5]).z;
     assert.equal(a.depth < b.depth, za < zb);
   }
+});
+
+test('reverseZ: the same pixels, the depth turned round (near 1, far 0, nearer = greater)', () => {
+  const cam = makeCamera('persp', box(), 400);
+  const m = viewProjection(cam);
+  const r = reverseZ(m);
+  for (const p of [[0, 0, 0.5], [0.3, -0.2, -0.5], [1, 1, 1]]) {
+    const a = apply(m, p);
+    const b = apply(r, p);
+    assert.ok(Math.abs(a.x - b.x) < 1e-5 && Math.abs(a.y - b.y) < 1e-5 && Math.abs(a.w - b.w) < 1e-5);
+    assert.ok(Math.abs(b.z - (1 - a.z)) < 1e-5);
+  }
+  assert.ok(apply(r, [0, 0, 0.5]).z > apply(r, [0, 0, -0.5]).z === (project(cam, [0, 0, 0.5]).depth < project(cam, [0, 0, -0.5]).depth));
+});
+
+test('reversedViewProjection stays exact with the camera far from the origin (the rows are subtracted in doubles)', () => {
+  const cam = { ...makeCamera('persp', box(), 400) };
+  const f = cam.f;
+  const eye: [number, number, number] = [-1e6 * f[0], -1e6 * f[1], -1e6 * f[2]];
+  const far = { ...cam, eye };
+  const m = reversedViewProjection(far, 0.03);
+  for (const d of [1, 100, 1e4]) {
+    const p = [eye[0] + f[0] * d, eye[1] + f[1] * d, eye[2] + f[2] * d];
+    // relative to the eye: depth ~ near / distance; float32 of the matrix entries, but the near plane is not swamped
+    const z = apply(m, p).z;
+    assert.ok(Math.abs(z * d / 0.03 - 1) < 0.05, `distance ${d}: ${z}`);
+  }
+});
+
+test('reversed float depth keeps faces 1 cm apart apart at 1 km, depth24plus loses them at 100 m', () => {
+  assert.equal(DEPTH_FORMAT, 'depth32float');
+  const near = 0.03;
+  const far = 1e9;
+  const usual = (d) => (far / (far - near)) * (1 - near / d); // z/w of the usual projection
+  const unorm24 = (z) => Math.round(z * 0xffffff); // depth24plus: (at best) 24-bit fixed point
+  const f32 = (z) => Math.fround(z);
+  assert.equal(unorm24(usual(100)), unorm24(usual(100.01)));
+  assert.notEqual(f32(1 - usual(1000)), f32(1 - usual(1000.01)));
+  assert.notEqual(f32(1 - usual(10000)), f32(1 - usual(10000.1)));
 });
 
 test('buildVertices: triangles with flat outward normals and face colors', () => {
