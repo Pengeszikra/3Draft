@@ -5,7 +5,7 @@
 // shading yet.
 
 export const name = '3draft' as const;
-export const version = '26.11.30006';
+export const version = '26.11.30007';
 
 export type { Vec3, Face, Mesh, Axes, ViewName, ViewSpec, Fit, Camera, Hit, Mark } from './types.js';
 export { box, extrude, merge, rotate, bounds, faceNormal, faceCenter } from './mesh.js';
@@ -77,7 +77,7 @@ export type { Planet, PlanetKind } from './planet.js';
 export { skyScene, skyPrototypes, skyAt, starClass, starTint, exoClass, exoRecipe, EXO_RECIPES, SKY_PALETTE, SKY_TYPES, STAR_CLASSES, LY_PER_PC, LY_PER_AU, LY_PER_KM, SUN_RADIUS_LY, EARTH_RADIUS_LY } from './sky.js';
 export type { SkyResult } from './sky.js';
 export type { GalaxyRecipe, GalaxyKind, GalaxyPoints } from './galaxy.js';
-export { buildEdges, buildMarks, MARK_FLOATS, sceneEdges } from './gpu.js';
+export { buildEdges, buildMarks, MARK_FLOATS, sceneEdges, edgeCrease } from './gpu.js';
 export type { Tri } from './triangulate.js';
 export type { Wire } from './wire.js';
 export { humanoidRig, posed, posedJoints, boneMatrices, poseLift, walkPose, HUMANOID_POSES, HUMANOID_JOINTS } from './rig.js';

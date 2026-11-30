@@ -98,3 +98,24 @@ test('buildMarks: relative to the eye in doubles (an orbit 30 AU out stays exact
     // solid lines carry no dash
     assert.equal(buildMarks([{ lines: [line] }], eye)[11], 0);
 });
+test('buildEdges with a crease keeps the outline of a faceted cylinder, not every facet', async () => {
+    const { buildEdges } = await import('./index.js');
+    const seg = 12;
+    const positions = [];
+    for (let i = 0; i < seg; i++) {
+        const a = (i / seg) * Math.PI * 2;
+        positions.push([Math.cos(a), 0, Math.sin(a)], [Math.cos(a), 1, Math.sin(a)]);
+    }
+    const faces = [];
+    for (let i = 0; i < seg; i++) {
+        const j = (i + 1) % seg;
+        faces.push({ v: [2 * i, 2 * i + 1, 2 * j + 1, 2 * j], color: '#888' });
+    }
+    faces.push({ v: [...Array(seg).keys()].map((i) => 2 * i + 1).reverse(), color: '#888' });
+    faces.push({ v: [...Array(seg).keys()].map((i) => 2 * i), color: '#888' });
+    const mesh = { positions, faces };
+    assert.equal(buildEdges(mesh).length / 6, seg * 3, 'every edge');
+    assert.equal(buildEdges(mesh, 35).length / 6, seg * 2, 'only the two rims');
+    faces[0].color = '#f00';
+    assert.equal(buildEdges(mesh, 35).length / 6, seg * 2 + 2, 'a colour change still draws its seam');
+});

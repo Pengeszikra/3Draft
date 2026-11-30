@@ -3,7 +3,7 @@
 // It also runs on a software GL (SwiftShader), so a frame can be checked on a machine without a GPU.
 import { norm } from './vec.js';
 import { makeCamera } from './camera.js';
-import { buildVertices, buildMarks, skinCache, SKIN_FLOATS, MAX_BONES, buildScreenQuads, SCREEN_FLOATS, MARK_FLOATS, sceneEdges, sceneLights, LIGHT_FLOATS, MAX_LIGHTS, viewProjection, nearPlane, defaultLight, defaultMaterial, mul4 } from './gpu.js';
+import { buildVertices, buildMarks, skinCache, SKIN_FLOATS, MAX_BONES, buildScreenQuads, SCREEN_FLOATS, MARK_FLOATS, sceneEdges, edgeCrease, sceneLights, LIGHT_FLOATS, MAX_LIGHTS, viewProjection, nearPlane, defaultLight, defaultMaterial, mul4 } from './gpu.js';
 import { planetInstances, PLANET_GLSL_VS, PLANET_GLSL_FS, PLANET_FLOATS, inv4 } from './planet.js';
 const GL_FLOATS = 14; // position(3) normal(3) color(3) material(4: metal, rough, alpha, emit) soft(1)
 const GL_INSTANCE_FLOATS = 15; // at(3) ex(3) ey(3) ez(3) color(3)
@@ -381,6 +381,7 @@ export const createGl = async (canvas, { onError } = {}) => {
     let edgeMesh = null;
     let edgeParts;
     let edgeOn = false;
+    let edgeAngle = 0;
     const meshAttrs = (b) => () => {
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
         attr(0, 3, stride, 0);
@@ -511,14 +512,15 @@ export const createGl = async (canvas, { onError } = {}) => {
         }
         if (!edges)
             edgeCount = 0;
-        else if (mesh !== edgeMesh || parts !== edgeParts || !edgeOn) {
-            const e = sceneEdges(mesh, parts);
+        else if (mesh !== edgeMesh || parts !== edgeParts || !edgeOn || edgeCrease(edges) !== edgeAngle) {
+            const e = sceneEdges(mesh, parts, edgeCrease(edges));
             upload(edgeBuf, e);
             edgeCount = e.length / 3;
             edgeMesh = mesh;
             edgeParts = parts;
         }
-        edgeOn = edges;
+        edgeOn = !!edges;
+        edgeAngle = edgeCrease(edges);
         if (instances?.mesh && instances.mesh !== protoMesh) {
             const v = buildVertices(instances.mesh);
             upload(protoBuf, v);

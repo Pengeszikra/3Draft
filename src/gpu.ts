@@ -66,8 +66,12 @@ export interface GpuRenderOptions {
    * (right, softer) and a rim light from behind that edges the shape. Off by default.
    */
   studio?: boolean | { fill?: number; rim?: number };
-  /** Thin (1 pixel) dark lines along the edges of every face, hidden where the surface is. Off by default. */
-  edges?: boolean;
+  /**
+   * Thin (1 pixel) dark lines along the edges of every face, hidden where the surface is. Off by default.
+   * `{ crease }` (degrees) draws only the feature edges: an edge two faces of one colour share is left out when they meet
+   * flatter than `crease`, so a faceted cylinder shows its outline and rims, not every facet.
+   */
+  edges?: boolean | { crease: number };
   /** No lighting at all: a surface shows only its emission (flat colour times emit); lines and marks still draw. Off by default. */
   unlit?: boolean;
   /** Glow: emitting materials light their surroundings as local lights (no shadows), up to 16 at a time. Off by default. */
@@ -229,31 +233,50 @@ export const buildMarks = (marks: Mark[], eye: Vec3 = [0, 0, 0]): Float32Array =
   return out;
 };
 
-/** Line-list endpoints (x y z, x y z) of every edge of every face, each pair of vertices once. */
-export const buildEdges = (mesh: Mesh): Float32Array => {
-  const seen = new Set<number>();
+/**
+ * Line-list endpoints (x y z, x y z) of every edge of every face, each pair of vertices once.
+ * With `crease` (degrees) above 0 an edge shared by two faces of the same colour that meet flatter than that is left out.
+ */
+export const buildEdges = (mesh: Mesh, crease = 0): Float32Array => {
   const n = mesh.positions.length;
-  const out: number[] = [];
-  for (const f of mesh.faces)
+  const first = new Map<number, number>(); // edge key -> the first face that has it
+  const keep = new Map<number, boolean>();
+  const order: number[] = [];
+  const cos = Math.cos((crease * Math.PI) / 180);
+  const normals = crease > 0 ? mesh.faces.map((f) => faceNormal(f.v.map((i) => mesh.positions[i]))) : [];
+  const tone = (f: Mesh['faces'][number]) => f.mat ?? f.color ?? '';
+  mesh.faces.forEach((f, fi) =>
     f.v.forEach((a, i) => {
       const b = f.v[(i + 1) % f.v.length];
       const k = a < b ? a * n + b : b * n + a;
-      if (seen.has(k)) return;
-      seen.add(k);
-      out.push(...mesh.positions[a], ...mesh.positions[b]);
-    });
+      const other = first.get(k);
+      if (other === undefined) {
+        first.set(k, fi);
+        keep.set(k, true);
+        order.push(k);
+        return;
+      }
+      if (crease > 0 && keep.get(k) && tone(mesh.faces[other]) === tone(f) && dot(normals[other], normals[fi]) > cos) keep.set(k, false);
+    }),
+  );
+  const out: number[] = [];
+  for (const k of order) if (keep.get(k)) out.push(...mesh.positions[Math.floor(k / n)], ...mesh.positions[k % n]);
   return new Float32Array(out);
 };
 
 const EDGE_LIMIT = 300000; // faces: a bigger scene (a galaxy of super-stars) is drawn without edge lines
-const partEdges = new WeakMap<Mesh, Float32Array>();
+const partEdges = new WeakMap<Mesh, Map<number, Float32Array>>();
+/** The crease angle an `edges` option asks for: 0 (every edge) for true. */
+export const edgeCrease = (edges: boolean | { crease: number } | undefined): number => (typeof edges === 'object' && edges ? Math.max(0, edges.crease || 0) : 0);
 /** The edge lines of a scene: of its parts (kept while a part stays the same Mesh) or of the whole mesh. Empty when the scene is huge. */
-export const sceneEdges = (mesh: Mesh, parts?: Mesh[]): Float32Array => {
+export const sceneEdges = (mesh: Mesh, parts?: Mesh[], crease = 0): Float32Array => {
   if (parts && parts.length) {
     if (parts.reduce((n, m) => n + m.faces.length, 0) > EDGE_LIMIT) return new Float32Array(0);
     const built = parts.map((m) => {
-      let e = partEdges.get(m);
-      if (!e) partEdges.set(m, (e = buildEdges(m)));
+      let byCrease = partEdges.get(m);
+      if (!byCrease) partEdges.set(m, (byCrease = new Map()));
+      let e = byCrease.get(crease);
+      if (!e) byCrease.set(crease, (e = buildEdges(m, crease)));
       return e;
     });
     const all = new Float32Array(built.reduce((n, e) => n + e.length, 0));
@@ -261,7 +284,7 @@ export const sceneEdges = (mesh: Mesh, parts?: Mesh[]): Float32Array => {
     for (const e of built) (all.set(e, at), (at += e.length));
     return all;
   }
-  return mesh.faces.length > EDGE_LIMIT ? new Float32Array(0) : buildEdges(mesh);
+  return mesh.faces.length > EDGE_LIMIT ? new Float32Array(0) : buildEdges(mesh, crease);
 };
 
 /** Floats of one glow light: position (3), reach (1), colour times intensity (3), spare (1). */
@@ -795,6 +818,7 @@ export const createGpu = async (
   let edgeMesh: Mesh | null = null;
   let edgeParts: Mesh[] | undefined;
   let edgeOn = false;
+  let edgeAngle = 0;
   let glassBuffer: Handle = null; // the see-through triangles, sorted far to near for the eye
   let glassCapacity = 0;
   let glassTris: { c: Vec3; at: number }[] = []; // centroid and offset (in floats) in glassSource
@@ -878,8 +902,8 @@ export const createGpu = async (
       uploadedPalette = palette;
     }
     if (!edges) edgeCount = 0;
-    else if (mesh !== edgeMesh || parts !== edgeParts || !edgeOn) {
-      const e = sceneEdges(mesh, parts);
+    else if (mesh !== edgeMesh || parts !== edgeParts || !edgeOn || edgeCrease(edges) !== edgeAngle) {
+      const e = sceneEdges(mesh, parts, edgeCrease(edges));
       if (e.byteLength > edgeCapacity) {
         edgeBuffer?.destroy();
         edgeCapacity = Math.max(e.byteLength, 4096);
@@ -890,7 +914,8 @@ export const createGpu = async (
       edgeMesh = mesh;
       edgeParts = parts;
     }
-    edgeOn = edges;
+    edgeOn = !!edges;
+    edgeAngle = edgeCrease(edges);
     if (instances?.mesh && instances.mesh !== protoMesh) {
       const v = buildVertices(instances.mesh);
       protoBuffer?.destroy();

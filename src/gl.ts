@@ -4,7 +4,7 @@
 
 import { norm } from './vec.js';
 import { makeCamera } from './camera.js';
-import { buildVertices, buildMarks, skinCache, SKIN_FLOATS, MAX_BONES, buildScreenQuads, SCREEN_FLOATS, MARK_FLOATS, sceneEdges, sceneLights, LIGHT_FLOATS, MAX_LIGHTS, viewProjection, nearPlane, defaultLight, defaultMaterial, mul4 } from './gpu.js';
+import { buildVertices, buildMarks, skinCache, SKIN_FLOATS, MAX_BONES, buildScreenQuads, SCREEN_FLOATS, MARK_FLOATS, sceneEdges, edgeCrease, sceneLights, LIGHT_FLOATS, MAX_LIGHTS, viewProjection, nearPlane, defaultLight, defaultMaterial, mul4 } from './gpu.js';
 import type { Gpu, GpuRenderOptions, Pixels } from './gpu.js';
 import { planetInstances, PLANET_GLSL_VS, PLANET_GLSL_FS, PLANET_FLOATS, inv4 } from './planet.js';
 import type { Palette } from './material.js';
@@ -397,6 +397,7 @@ export const createGl = async (canvas: HTMLCanvasElement, { onError }: { onError
   let edgeMesh: Mesh | null = null;
   let edgeParts: Mesh[] | undefined;
   let edgeOn = false;
+  let edgeAngle = 0;
   const meshAttrs = (b: WebGLBuffer) => () => {
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
     attr(0, 3, stride, 0);
@@ -529,14 +530,15 @@ export const createGl = async (canvas: HTMLCanvasElement, { onError }: { onError
       uploadedPalette = palette;
     }
     if (!edges) edgeCount = 0;
-    else if (mesh !== edgeMesh || parts !== edgeParts || !edgeOn) {
-      const e = sceneEdges(mesh, parts);
+    else if (mesh !== edgeMesh || parts !== edgeParts || !edgeOn || edgeCrease(edges) !== edgeAngle) {
+      const e = sceneEdges(mesh, parts, edgeCrease(edges));
       upload(edgeBuf, e);
       edgeCount = e.length / 3;
       edgeMesh = mesh;
       edgeParts = parts;
     }
-    edgeOn = edges;
+    edgeOn = !!edges;
+    edgeAngle = edgeCrease(edges);
     if (instances?.mesh && instances.mesh !== protoMesh) {
       const v = buildVertices(instances.mesh);
       upload(protoBuf, v);
