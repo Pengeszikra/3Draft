@@ -93,7 +93,12 @@ vec4 ld(vec4 p) { if (uLd > 0.0) p.z = log2(max(1e-6, uLd * p.w + 1.0)) / log2(u
 layout(location = 0) in vec3 aPos;
 void main() {
   vec4 p = ld(uVp * vec4(aPos, 1.0));
-  gl_Position = vec4(p.xy, p.z * 2.0 - p.w - 0.0004 * p.w, p.w);
+  // the nudge is a share of the distance (as in WebGPU's reversed depth): a fixed step in depth-buffer units would grow
+  // with the square of the distance and let lines show through the faces in front of them once the camera is far off.
+  // Standard depth: z/w = 1 - near/d, so a relative step is near * share in clip space, and near = w - z here.
+  // Logarithmic depth is already relative: there a fixed step is right.
+  float nudge = uLd > 0.0 ? 0.0004 * p.w : 0.004 * (p.w - p.z);
+  gl_Position = vec4(p.xy, p.z * 2.0 - p.w - nudge, p.w);
 }`;
 const GL_FRAG_LINE = `#version 300 es
 precision mediump float;
