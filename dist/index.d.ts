@@ -1,5 +1,5 @@
 export declare const name: "3draft";
-export declare const version = "26.12.1001";
+export declare const version = "26.12.1002";
 export type { Vec3, Face, Mesh, Axes, ViewName, ViewSpec, Fit, Camera, Hit, Mark } from './types.js';
 export { box, extrude, merge, rotate, bounds, faceNormal, faceCenter } from './mesh.js';
 export type { BoxOptions } from './mesh.js';
