@@ -6,6 +6,7 @@
 import { dot, norm } from './vec.js';
 import { bounds, faceNormal } from './mesh.js';
 import { triangulate } from './triangulate.js';
+import { boundsOf, visibleRanges, type PartRange } from './cull.js';
 import { makeCamera } from './camera.js';
 import { surfaceOf } from './material.js';
 import type { Palette } from './material.js';
@@ -46,6 +47,8 @@ export interface GpuRenderOptions {
    * The separate meshes `mesh` was merged from (a scene made of objects). When given, their vertices are built once per part
    * and kept while the part (the same Mesh object), the palette and the smoothing stay the same, so adding or changing one
    * object does not rebuild the others. `mesh` must still be their merge (it is used for the camera).
+   * A part the camera cannot see (behind it, off the sides, or smaller than half a pixel) is not drawn: a big scene made of
+   * tiles draws only the tiles in view. pickParts() is the matching pick.
    */
   parts?: Mesh[];
   /** Many copies of one prototype mesh (modelled around the origin), drawn after `mesh`. */
@@ -821,6 +824,7 @@ export const createGpu = async (
   let edgeAngle = 0;
   let glassBuffer: Handle = null; // the see-through triangles, sorted far to near for the eye
   let glassCapacity = 0;
+  let partRanges: PartRange[] = []; // per part: its run of solid vertices and bounds (empty: one mesh, always drawn)
   let glassTris: { c: Vec3; at: number }[] = []; // centroid and offset (in floats) in glassSource
   let glassSource: Float32Array = new Float32Array(0);
   let glassCount = 0;
@@ -855,39 +859,45 @@ export const createGpu = async (
     const crease = smooth === true ? 40 : smooth || 0;
     if (mesh !== uploaded || palette !== uploadedPalette || crease !== uploadedSmooth) {
       uploadedSmooth = crease;
-      let all: Float32Array;
-      if (parts && parts.length) {
-        if (palette !== partPalette || crease !== partSmooth) {
-          partCache = new WeakMap();
-          partPalette = palette;
-          partSmooth = crease;
-        }
-        const built = parts.map((m) => {
-          let v = partCache.get(m);
-          if (!v) partCache.set(m, (v = buildVertices(m, palette, { smooth: crease })));
-          return v;
-        });
-        all = new Float32Array(built.reduce((n, v) => n + v.length, 0));
-        let at = 0;
-        for (const v of built) {
-          all.set(v, at);
-          at += v.length;
-        }
-      } else all = buildVertices(mesh, palette, { smooth: crease });
-      // split: solid triangles are drawn first; triangles with alpha < 1 are kept apart and blended afterwards
+      // the parts, one after another; for each part its run of solid vertices and its bounds (to skip what is not seen)
+      const meshes = parts && parts.length ? parts : [mesh];
+      if (parts && parts.length && (palette !== partPalette || crease !== partSmooth)) {
+        partCache = new WeakMap();
+        partPalette = palette;
+        partSmooth = crease;
+      }
+      const built = meshes.map((m) => {
+        if (!parts || !parts.length) return buildVertices(m, palette, { smooth: crease });
+        let v = partCache.get(m);
+        if (!v) partCache.set(m, (v = buildVertices(m, palette, { smooth: crease })));
+        return v;
+      });
+      const all = new Float32Array(built.reduce((n, v) => n + v.length, 0));
+      // solid triangles first; triangles with alpha < 1 are kept apart and blended afterwards
       const tri = 3 * FLOATS;
       const solid = new Float32Array(all.length);
       let solidLen = 0;
+      let at = 0;
       glassTris = [];
-      for (let o = 0; o < all.length; o += tri) {
-        if (all[o + 11] < 1) {
-          const c: Vec3 = [0, 1, 2].map((k) => (all[o + k] + all[o + FLOATS + k] + all[o + 2 * FLOATS + k]) / 3) as Vec3;
-          glassTris.push({ c, at: o });
-        } else {
-          solid.set(all.subarray(o, o + tri), solidLen);
-          solidLen += tri;
+      partRanges = [];
+      built.forEach((v, pi) => {
+        all.set(v, at);
+        const from = solidLen;
+        for (let o = at; o < at + v.length; o += tri) {
+          if (all[o + 11] < 1) {
+            const c: Vec3 = [0, 1, 2].map((k) => (all[o + k] + all[o + FLOATS + k] + all[o + 2 * FLOATS + k]) / 3) as Vec3;
+            glassTris.push({ c, at: o });
+          } else {
+            solid.set(all.subarray(o, o + tri), solidLen);
+            solidLen += tri;
+          }
         }
-      }
+        at += v.length;
+        if (parts && parts.length) {
+          const b = boundsOf(meshes[pi]);
+          partRanges.push({ first: from / FLOATS, count: (solidLen - from) / FLOATS, c: b.c, r: b.r });
+        }
+      });
       glassSource = all;
       glassEye = '';
       const verts = solid.subarray(0, solidLen);
@@ -1087,7 +1097,8 @@ export const createGpu = async (
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, bind);
       pass.setVertexBuffer(0, vertexBuffer);
-      pass.draw(vertexCount);
+      if (partRanges.length) for (const [first, count] of visibleRanges(cam, partRanges)) pass.draw(count, 1, first);
+      else pass.draw(vertexCount);
     }
     if (instCount && protoCount) {
       pass.setPipeline(instPipeline);

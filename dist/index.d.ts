@@ -1,5 +1,5 @@
 export declare const name: "3draft";
-export declare const version = "26.11.30009";
+export declare const version = "26.12.1001";
 export type { Vec3, Face, Mesh, Axes, ViewName, ViewSpec, Fit, Camera, Hit, Mark } from './types.js';
 export { box, extrude, merge, rotate, bounds, faceNormal, faceCenter } from './mesh.js';
 export type { BoxOptions } from './mesh.js';
@@ -20,6 +20,8 @@ export type { Validation } from './check.js';
 export { extrudeFace, moveVertices } from './edit.js';
 export { VIEW_ORDER, makeCamera, orbit, project, ray } from './camera.js';
 export { pick, crosshair } from './pick.js';
+export { boundsOf, sphereVisible, visibleRanges, pickParts } from './cull.js';
+export type { Bounds, PartRange, PartHit } from './cull.js';
 export { instantiate, lodLevel } from './instances.js';
 export type { Prototype, Placement } from './instances.js';
 export { standOn } from './place.js';

@@ -32,6 +32,8 @@ export interface GpuRenderOptions {
      * The separate meshes `mesh` was merged from (a scene made of objects). When given, their vertices are built once per part
      * and kept while the part (the same Mesh object), the palette and the smoothing stay the same, so adding or changing one
      * object does not rebuild the others. `mesh` must still be their merge (it is used for the camera).
+     * A part the camera cannot see (behind it, off the sides, or smaller than half a pixel) is not drawn: a big scene made of
+     * tiles draws only the tiles in view. pickParts() is the matching pick.
      */
     parts?: Mesh[];
     /** Many copies of one prototype mesh (modelled around the origin), drawn after `mesh`. */
