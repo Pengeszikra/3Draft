@@ -71,11 +71,12 @@ export interface PartRange {
   r: number;
 }
 
-/** The runs to draw: the parts the camera sees, neighbouring runs joined into one draw. */
-export const visibleRanges = (cam: Camera, ranges: PartRange[]): [number, number][] => {
+/** The runs to draw: the parts the camera sees (nearer than `maxDistance`: beyond the fog), neighbouring runs joined. */
+export const visibleRanges = (cam: Camera, ranges: PartRange[], maxDistance = Infinity): [number, number][] => {
   const out: [number, number][] = [];
   for (const g of ranges) {
     if (!g.count || !sphereVisible(cam, g.c, g.r)) continue;
+    if (maxDistance < Infinity && Math.hypot(g.c[0] - cam.eye[0], g.c[1] - cam.eye[1], g.c[2] - cam.eye[2]) - g.r > maxDistance) continue;
     const last = out[out.length - 1];
     if (last && last[0] + last[1] === g.first) last[1] += g.count;
     else out.push([g.first, g.count]);
@@ -139,4 +140,12 @@ export const pickParts = (
     if (h && (!best || h.distance < best.distance)) best = { ...h, part: i, partFace: h.face, face: starts[i] + h.face };
   }
   return best;
+};
+
+/** The fog uniform: [r, g, b, distance] (0 distance: no fog) from the fog option, its colour the background's by default. */
+export const fogOf = (fog: number | { distance: number; color?: Vec3 } | undefined, background: Vec3): [number, number, number, number] => {
+  const d = typeof fog === 'number' ? fog : fog?.distance;
+  if (!d || !(d > 0)) return [0, 0, 0, 0];
+  const c = (typeof fog === 'object' && fog.color) || background;
+  return [c[0], c[1], c[2], d];
 };

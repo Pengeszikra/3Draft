@@ -16,6 +16,7 @@ struct U {
   lcol : array<vec4<f32>, 16>, // rgb colour times intensity
   vpe : mat4x4<f32>,   // the marks: the view-projection with the eye at the origin (their points come relative to the eye)
   mk : vec4<f32>,      // the marks: x = device pixels per unit of (length / depth) (the focal length in pixels)
+  fog : vec4<f32>,     // distance fog: rgb its colour, w the distance where it is (nearly) all fog; 0: none
 };
 @group(0) @binding(0) var<uniform> u : U;
 // logarithmic depth (u.eye.w = 1 / the smallest distance that needs depth; 0: the usual depth from the projection)
@@ -297,7 +298,18 @@ fn filmic(i : VOut, n : vec3<f32>, l : vec3<f32>, v : vec3<f32>) -> vec4<f32> {
   return vec4<f32>(toSrgb(aces(lit * u.fx.y)), i.m.z);
 }
 
+// distance fog: the farther a point, the more of the fog's colour (squared exponential: clear near, thick towards u.fog.w)
+fn fogged(c : vec4<f32>, w : vec3<f32>) -> vec4<f32> {
+  if (u.fog.w <= 0.0) { return c; }
+  let d = distance(u.eye.xyz, w) * 2.0 / u.fog.w;
+  return vec4<f32>(mix(c.rgb, u.fog.rgb, 1.0 - exp(-d * d)), c.a);
+}
+
 @fragment fn fs(i : VOut, @builtin(front_facing) front : bool) -> @location(0) vec4<f32> {
+  return fogged(shade(i, front), i.w);
+}
+
+fn shade(i : VOut, front : bool) -> vec4<f32> {
   var n = normalize(i.n);
   if (!front) { n = -n; }
   let l = normalize(u.light.xyz);

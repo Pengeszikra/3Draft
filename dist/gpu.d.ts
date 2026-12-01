@@ -21,6 +21,15 @@ export interface GpuRenderOptions {
     fit?: Fit;
     /** Clear color, rgb 0..1. */
     background?: Vec3;
+    /**
+     * Distance fog: the farther a surface, the more it takes the fog's colour, as air does over a landscape. A number is the
+     * distance (scene units) where it is all but fog; { distance, color } sets the colour too (the background by default, so
+     * the far hills fade into the sky). Parts wholly beyond it are not drawn.
+     */
+    fog?: number | {
+        distance: number;
+        color?: Vec3;
+    };
     /** Clear to transparent black so another canvas can supply a background behind opaque scene geometry. */
     transparent?: boolean;
     light?: GpuLight;

@@ -4,7 +4,7 @@
 
 import { norm } from './vec.js';
 import { makeCamera } from './camera.js';
-import { boundsOf, visibleRanges, type PartRange } from './cull.js';
+import { boundsOf, visibleRanges, fogOf, type PartRange } from './cull.js';
 import { buildVertices, buildMarks, skinCache, SKIN_FLOATS, MAX_BONES, buildScreenQuads, SCREEN_FLOATS, MARK_FLOATS, sceneEdges, edgeCrease, sceneLights, LIGHT_FLOATS, MAX_LIGHTS, viewProjection, nearPlane, defaultLight, defaultMaterial, mul4 } from './gpu.js';
 import type { Gpu, GpuRenderOptions, Pixels } from './gpu.js';
 import { planetInstances, PLANET_GLSL_VS, PLANET_GLSL_FS, PLANET_FLOATS, inv4 } from './planet.js';
@@ -195,7 +195,7 @@ void main() {
 const GL_FRAG = /* glsl */ `#version 300 es
 precision highp float;
 uniform vec4 uLight; uniform vec4 uSky; uniform vec4 uGround; uniform vec4 uEye; uniform vec4 uMat;
-uniform vec4 uFx; uniform vec4 uFill; uniform vec4 uRim;
+uniform vec4 uFx; uniform vec4 uFill; uniform vec4 uRim; uniform vec4 uFog;
 uniform vec4 uLP[16]; uniform vec4 uLC[16]; uniform float uLN;
 in vec3 vN; in vec3 vC; in vec3 vW; in vec4 vM; in float vS;
 out vec4 outColor;
@@ -265,16 +265,16 @@ vec4 filmic(vec3 n, vec3 v) {
   return vec4(toSrgb(aces(lit * uFx.y)), vM.z);
 }
 
-void main() {
+vec4 shade() {
   vec3 n = normalize(vN);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(uEye.xyz - vW);
   if (uLight.w > 0.5) {
     vec3 g = glowAt(vW, n) * (1.0 - vM.x);
-    if (uFx.x > 0.5) { outColor = vec4(toSrgb(aces(toLinear(vC) * (vM.w * uFx.z + g) * uFx.y)), vM.z); return; }
-    outColor = vec4(clamp(vC * (min(vM.w, 1.0) + g), vec3(0.0), vec3(1.0)), vM.z); return;
+    if (uFx.x > 0.5) { return vec4(toSrgb(aces(toLinear(vC) * (vM.w * uFx.z + g) * uFx.y)), vM.z); }
+    return vec4(clamp(vC * (min(vM.w, 1.0) + g), vec3(0.0), vec3(1.0)), vM.z);
   }
-  if (uFx.x > 0.5) { outColor = filmic(n, v); return; }
+  if (uFx.x > 0.5) { return filmic(n, v); }
   float metal = vM.x;
   float rough = vM.y;
   vec3 hemi = mix(uGround.rgb, uSky.rgb, n.y * 0.5 + 0.5) * uMat.x * (uFx.w > 0.5 ? 0.7 : 1.0);
@@ -290,7 +290,17 @@ void main() {
            + vC * vec3(1.0, 0.38, 0.26) * lt.z * 0.25 * (1.0 - metal);
   lit = lit + vC * glowAt(vW, n) * (1.0 - metal);
   lit = mix(lit, vC * 1.15, min(vM.w, 1.0));
-  outColor = vec4(clamp(lit, vec3(0.0), vec3(1.0)), vM.z);
+  return vec4(clamp(lit, vec3(0.0), vec3(1.0)), vM.z);
+}
+
+// distance fog (GpuRenderOptions.fog): the farther a point, the more of the fog's colour
+void main() {
+  vec4 c = shade();
+  if (uFog.w > 0.0) {
+    float d = distance(uEye.xyz, vW) * 2.0 / uFog.w;
+    c.rgb = mix(c.rgb, uFog.rgb, 1.0 - exp(-d * d));
+  }
+  outColor = c;
 }`;
 
 /**
@@ -335,7 +345,7 @@ export const createGl = async (canvas: HTMLCanvasElement, { onError }: { onError
   const emission = new Float32Array(MAX_BONES);
   const uni = (p: WebGLProgram) => {
     const g = (n: string) => gl.getUniformLocation(p, n);
-    return { vp: g('uVp'), light: g('uLight'), sky: g('uSky'), ground: g('uGround'), eye: g('uEye'), mat: g('uMat'), fx: g('uFx'), fill: g('uFill'), rim: g('uRim'), lp: g('uLP'), lc: g('uLC'), ln: g('uLN'), ld: g('uLd') };
+    return { vp: g('uVp'), light: g('uLight'), sky: g('uSky'), ground: g('uGround'), eye: g('uEye'), mat: g('uMat'), fx: g('uFx'), fill: g('uFill'), rim: g('uRim'), fog: g('uFog'), lp: g('uLP'), lc: g('uLC'), ln: g('uLN'), ld: g('uLd') };
   };
   const lineProg = program(GL_VERT_LINE, GL_FRAG_LINE);
   const lineVp = gl.getUniformLocation(lineProg, 'uVp');
@@ -473,7 +483,7 @@ export const createGl = async (canvas: HTMLCanvasElement, { onError }: { onError
   const draw = (
     mesh: Mesh,
     view: ViewName | ViewSpec,
-    { size = 400, fit, background = [0.98, 0.98, 0.97], transparent = false, light = {}, material = {}, palette, dpr = globalThis.devicePixelRatio || 1, instances, parts, tonemap = false, smooth = false, studio = false, edges = false, marks, unlit = false, glow = false, skin, screens, xr, logDepth = 0, planets }: GpuRenderOptions = {},
+    { size = 400, fit, background = [0.98, 0.98, 0.97], transparent = false, light = {}, material = {}, palette, dpr = globalThis.devicePixelRatio || 1, instances, parts, tonemap = false, smooth = false, studio = false, edges = false, marks, unlit = false, glow = false, skin, screens, xr, logDepth = 0, planets, fog }: GpuRenderOptions = {},
   ): void => {
     const L = { ...defaultLight, ...light };
     const filmic = tonemap ? { exposure: 1, emit: 2, ...(tonemap === true ? {} : tonemap) } : null;
@@ -605,6 +615,7 @@ export const createGl = async (canvas: HTMLCanvasElement, { onError }: { onError
       glowPos.set(glowLights.subarray(k * LIGHT_FLOATS, k * LIGHT_FLOATS + 4), k * 4);
       glowCol.set(glowLights.subarray(k * LIGHT_FLOATS + 4, k * LIGHT_FLOATS + 7), k * 4);
     }
+    const fogV = fogOf(fog, background);
     const setU = (u: ReturnType<typeof uni>) => {
       gl.uniformMatrix4fv(u.vp, false, vp);
       gl.uniform1f(u.ld, ld);
@@ -616,6 +627,7 @@ export const createGl = async (canvas: HTMLCanvasElement, { onError }: { onError
       gl.uniform4f(u.fx, filmic ? 1 : 0, filmic ? filmic.exposure : 1, filmic ? filmic.emit : 0, S ? 1 : 0);
       gl.uniform4f(u.fill, fill[0], fill[1], fill[2], S ? S.fill : 0);
       gl.uniform4f(u.rim, rim[0], rim[1], rim[2], S ? S.rim : 0);
+      gl.uniform4f(u.fog, fogV[0], fogV[1], fogV[2], fogV[3]);
       gl.uniform1f(u.ln, glowN);
       if (glowN) {
         gl.uniform4fv(u.lp, glowPos);
@@ -648,7 +660,7 @@ export const createGl = async (canvas: HTMLCanvasElement, { onError }: { onError
       setU(meshU);
       gl.bindVertexArray(solidVao);
       // a WebXR eye has its own field of view: there every part is drawn
-      if (partRanges.length && !xr) for (const [first, count] of visibleRanges(cam, partRanges)) gl.drawArrays(gl.TRIANGLES, first, count);
+      if (partRanges.length && !xr) for (const [first, count] of visibleRanges(cam, partRanges, fogV[3] * 1.2 || Infinity)) gl.drawArrays(gl.TRIANGLES, first, count);
       else gl.drawArrays(gl.TRIANGLES, 0, vertexCount);
     }
     if (instCount && protoCount) {

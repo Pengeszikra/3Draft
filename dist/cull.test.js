@@ -53,3 +53,14 @@ test('pickParts finds what pick finds on the merged scene, with the same face in
         }
     assert.ok(hits > 10);
 });
+test('fog: fogOf takes the background unless a colour is given; visibleRanges leaves out what is beyond the fog', async () => {
+    const { fogOf } = await import('./cull.js');
+    assert.deepEqual(fogOf(undefined, [0.1, 0.2, 0.3]), [0, 0, 0, 0]);
+    assert.deepEqual(fogOf(500, [0.1, 0.2, 0.3]), [0.1, 0.2, 0.3, 500]);
+    assert.deepEqual(fogOf({ distance: 80, color: [1, 1, 1] }, [0, 0, 0]), [1, 1, 1, 80]);
+    const cam = makeCamera(orbit({ yaw: Math.PI / 2, pitch: 0 }), merge(...row), 400, { center: [0, 0, 0], radius: 30 });
+    const ranges = row.map((m, i) => ({ first: i * 36, count: 36, ...boundsOf(m) }));
+    const all = visibleRanges(cam, ranges).reduce((n, [, c]) => n + c, 0);
+    const near = visibleRanges(cam, ranges, 40).reduce((n, [, c]) => n + c, 0);
+    assert.ok(near < all, `${near} < ${all}`);
+});

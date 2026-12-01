@@ -18,8 +18,8 @@ export interface PartRange {
     c: Vec3;
     r: number;
 }
-/** The runs to draw: the parts the camera sees, neighbouring runs joined into one draw. */
-export declare const visibleRanges: (cam: Camera, ranges: PartRange[]) => [number, number][];
+/** The runs to draw: the parts the camera sees (nearer than `maxDistance`: beyond the fog), neighbouring runs joined. */
+export declare const visibleRanges: (cam: Camera, ranges: PartRange[], maxDistance?: number) => [number, number][];
 /** A hit of pickParts: as pick()'s, `face` counted across all the parts in their order (as in merge(...parts)), and the part. */
 export type PartHit = Hit & {
     part: number;
@@ -36,3 +36,8 @@ export declare const pickParts: (parts: Mesh[], cam: Camera, px: number, py: num
         cull?: boolean;
     }) => Hit | null;
 }) => PartHit | null;
+/** The fog uniform: [r, g, b, distance] (0 distance: no fog) from the fog option, its colour the background's by default. */
+export declare const fogOf: (fog: number | {
+    distance: number;
+    color?: Vec3;
+} | undefined, background: Vec3) => [number, number, number, number];
