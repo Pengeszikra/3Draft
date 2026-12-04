@@ -302,26 +302,6 @@ test('transform: rotate_x / rotate_z (right-hand rule) and a pivot', () => {
   assert.ok(Math.abs(r.min[0] + 1) < 1e-6, JSON.stringify(r)); // +y turns to -x
 });
 
-test('add_character: a figure of the character builder, posed, turned, stood on a surface', () => {
-  const s = createScene();
-  let r = json(ok(s, 'add_character', { name: 'ann', preset: 'crew', spec: { base: 'female' }, at: [1, 0, 2], yaw: 90 }));
-  assert.equal(r.base, 'female');
-  assert.ok(r.max[1] > 1.4 && r.max[1] < 2.1 && Math.abs(r.min[1]) < 1e-6, JSON.stringify(r));
-  const depth = r.max[2] - r.min[2], width = r.max[0] - r.min[0];
-  assert.ok(Math.abs((r.min[0] + r.max[0]) / 2 - 1) < 0.35 && Math.abs((r.min[2] + r.max[2]) / 2 - 2) < 0.6, JSON.stringify(r));
-  assert.ok(width > 0 && depth > 0);
-  // seated, on a box, with a variation
-  ok(s, 'add_box', { name: 'dais', size: [2, 0.2, 2], at: [5, 0.1, 0] });
-  r = json(ok(s, 'add_character', { name: 'bob', preset: 'mechanic', seed: 3, pose: 'sit', at: [5, 0, 0], onto: 'dais' }));
-  assert.ok(Math.abs(r.min[1] - 0.2) < 1e-6 && r.max[1] < 1.6, JSON.stringify(r));
-  assert.equal(r.pose, 'sit');
-  // place_on works on it: its foot is the middle of where it stands
-  r = json(ok(s, 'place_on', { name: 'ann', onto: 'dais', at: [5.5, 0.5] }));
-  assert.ok(Math.abs(r.min[1] - 0.2) < 1e-6);
-  assert.equal(s.call('add_character', { name: 'ann' }).isError, true); // exists
-  assert.equal(s.call('add_character', { name: 'zed', preset: 'pirate' }).isError, true);
-});
-
 test('sense: the cursor\'s ray from the camera, every hit behind with distances, and the sensing set', () => {
   const s = createScene();
   ok(s, 'add_box', { name: 'floor', size: [6, 0.1, 6], at: [0, -0.05, 0] });

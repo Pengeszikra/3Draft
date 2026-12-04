@@ -1,11 +1,11 @@
-// Command bridge: two crew at the helm before a curved control desk under a wide open window, and an empty low dais behind
+// Command bridge: two empty helm seats before a curved control desk under a wide open window, and an empty low dais behind
 // them where the player (the commander) stands, Space 1999 style: white desk segments, dark sloping instrument plates (buttons, knobs, sliders, small screens,
 // a radar scope), a display bank on top. Nothing outside: in a game (examples/fifth-percent.game.json) the universe is drawn first and the
-// bridge over it, so the window is an opening. The crew face -z, y is up, the floor is y = 0.
+// bridge over it, so the window is an opening. The seats face -z, y is up, the floor is y = 0. (The crew of the old character
+// builder is gone with it, 2026-12-04; seat figures are placed in the workshop now, from its modular characters.)
 // `node examples/command-bridge.js` writes command-bridge.scene.json.
 
 import { writeFileSync } from 'node:fs';
-import { buildCharacter, normalizeCharacter, posed, merge as mergeMeshes, HUMANOID_POSES, CHARACTER_PRESETS, CHARACTER_VERSION, characterPalette } from '../dist/index.js';
 import { box, capsule, cylinder, face, mesh, model, place } from './kit.js';
 
 const mat = (name, color, rough = 0.6, metal = 0.2, extra = {}) => ({ name, color, rough, metal, alpha: 1, emit: 0, soft: 0, ...extra });
@@ -143,35 +143,12 @@ export const commandBridge = () => {
   return { palette, objects, helm };
 };
 
-// ---------- the crew ----------
-const CHAR_FORMAT = '3draft-character';
-const crewSpec = (over) => normalizeCharacter({ ...CHARACTER_PRESETS.crew, ...over, outfit: { ...CHARACTER_PRESETS.crew.outfit, helmet: false, ...over.outfit } });
-const yawTurn = (p, yaw) => [p[0] * Math.cos(yaw) + p[2] * Math.sin(yaw), p[1], -p[0] * Math.sin(yaw) + p[2] * Math.cos(yaw)];
-const charObject = (name, spec, pose, at, yaw) => {
-  const c = buildCharacter(spec);
-  const local = mergeMeshes(...posed(c.parts.map((p) => p.mesh), c.rig, pose === 'sit' ? HUMANOID_POSES.sit : (HUMANOID_POSES.bind ?? {}), { ground: true }));
-  // sitting: the seat carries the figure, so its lowest point under the hips sits on the seat top (0.44)
-  const lift = pose === 'sit' ? 0.44 - Math.min(...local.positions.filter((q) => q[2] < 0.08 && q[2] > -0.2 && q[1] > 0.2).map((q) => q[1])) : 0;
-  const foot = [at[0], at[1] + lift, at[2]];
-  const meshOut = { ...local, positions: local.positions.map((p) => yawTurn(p, yaw).map((v, i) => +(v + foot[i]).toFixed(5))) };
-  return { name, mesh: meshOut, character: { format: CHAR_FORMAT, version: CHARACTER_VERSION, spec: c.spec, pose, frame: { at: foot.map((v) => +v.toFixed(5)), yaw: +yaw.toFixed(5), scale: 1 }, parts: c.parts.map((p) => p.id) } };
-};
-
 if (import.meta.url === new URL(process.argv[1], 'file:').href) {
-  const { palette, objects, helm } = commandBridge();
-  const face0 = (x, z) => Math.atan2(x - O[0], z - O[2]); // looking away from O, towards the desk
-  const crew = [
-    charObject('pilot', crewSpec({ base: 'female', seed: 41, face: { shape: 'oval', skin: 'skin-1' }, hair: { style: 'long', mat: 'hair-chestnut' }, outfit: { main: 'crew-beige', second: 'teal' }, prop: 'none' }), 'sit', helm[0], face0(helm[0][0], helm[0][2])),
-    charObject('navigator', crewSpec({ base: 'male', seed: 43, body: { height: 1.76 }, face: { shape: 'square', skin: 'skin-4' }, hair: { style: 'short', mat: 'hair-black' }, outfit: { main: 'crew-beige', second: 'mustard' }, prop: 'none' }), 'sit', helm[1], face0(helm[1][0], helm[1][2])),
-    // (no commander: that is the player)
-    // charObject('commander', crewSpec({ base: 'male', seed: 47, body: { height: 1.82, shoulders: 0.2 }, face: { shape: 'long', jaw: 0.2, skin: 'skin-2' }, hair: { style: 'short', mat: 'hair-grey' }, outfit: { main: 'crew-beige', second: 'rust' }, prop: 'commlock' }), 'stand', [0, 0.2, 1.45], Math.PI),
-  ];
-  const charPal = characterPalette().filter((m) => !palette.some((p) => p.name === m.name));
-  const used = new Set(crew.flatMap((o) => o.mesh.faces.map((f) => f.mat)));
+  const { palette, objects } = commandBridge();
   const scene = {
     format: '3draft-scene', version: 1,
-    palette: [...palette, ...charPal.filter((m) => used.has(m.name))],
-    objects: [...objects, ...crew],
+    palette,
+    objects,
     view: { render: 'webgpu', light: true, studio: true, smooth: true, edges: false, glow: false },
     start: { eye: [0, 1.9, 1.45], yaw: 0, pitch: 4 }, // the commander's place on the dais, over the desk to the window
   };

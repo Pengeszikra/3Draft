@@ -4,7 +4,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve, relative, isAbsolute, extname } from 'node:path';
-import { skyScene, SKY_TYPES, box, extrude, extrudeFace, moveVertices, faceNormal, faceCenter, merge, rotate, bounds, makeCamera, orbit, pick, ray as camRay, renderView, renderSheet, validate, boolean, VIEW_ORDER, triangulate, buildCharacter, normalizeCharacter, variateCharacter, posed, walkPose, HUMANOID_POSES, CHARACTER_PRESETS, makeJoint, jointNow, hingeTo, pivotTo, railTo, carried, moveMesh, springMesh } from '../dist/index.js';
+import { skyScene, SKY_TYPES, box, extrude, extrudeFace, moveVertices, faceNormal, faceCenter, merge, rotate, bounds, makeCamera, orbit, pick, ray as camRay, renderView, renderSheet, validate, boolean, VIEW_ORDER, triangulate, makeJoint, jointNow, hingeTo, pivotTo, railTo, carried, moveMesh, springMesh } from '../dist/index.js';
 
 export class ToolError extends Error {}
 const fail = (message) => {
@@ -367,7 +367,7 @@ export const createScene = () => {
     },
     {
       name: 'place_on',
-      description: 'Put an object down on the surface of others, like the viewer\'s G G: its foot (the middle of the bottom of its bounding box; for a character the middle of where it stands) goes onto the surface point, and with align "normal" its up turns to the surface normal (a thing on a slope, a ball, a wall). Say where with `at` [x, z] (dropped straight down there: the highest surface under that spot), or a pixel `x`, `y` of a render (the ray from the camera, like the viewer\'s cursor; view / yaw / pitch / size as render), or `point` (+ `normal`) from sense / pick, or a ray (`from` + `dir`). Default: straight down at the object\'s own x, z. It lands on the sensing set (see sensing) without itself, or on `onto`; exclude / include change the set for this call (exclude a wall to place behind it). Returns the new bounds and the surface it landed on with its distance along the ray.',
+      description: 'Put an object down on the surface of others, like the viewer\'s G G: its foot (the middle of the bottom of its bounding box) goes onto the surface point, and with align "normal" its up turns to the surface normal (a thing on a slope, a ball, a wall). Say where with `at` [x, z] (dropped straight down there: the highest surface under that spot), or a pixel `x`, `y` of a render (the ray from the camera, like the viewer\'s cursor; view / yaw / pitch / size as render), or `point` (+ `normal`) from sense / pick, or a ray (`from` + `dir`). Default: straight down at the object\'s own x, z. It lands on the sensing set (see sensing) without itself, or on `onto`; exclude / include change the set for this call (exclude a wall to place behind it). Returns the new bounds and the surface it landed on with its distance along the ray.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -437,56 +437,6 @@ export const createScene = () => {
         objects.set(a.name, mesh);
         stretchSprings();
         return { ...summary(a.name, mesh), ...(along.length ? { moved_along: along } : {}), surface: { object: surface.object, point: rv(surface.point), normal: rv(surface.normal), ...(surface.t !== undefined ? { distance: r6(surface.t) } : {}) } };
-      },
-    },
-    {
-      name: 'add_character',
-      description: 'Add a character from the viewer\'s character builder: a stylized figure (about 1.6-1.9 tall, the units are metres) in a few meshes merged into one object, its feet on y = 0 at `at`, facing `yaw`. Presets: scientist, mechanic, crew (Space 1999 style uniform), astronaut. `seed` makes a random variation of the preset, `spec` overrides any field of the builder\'s spec (base: "male" | "female", body: { height, build, shoulders, head }, face: { shape, skin }, hair: { style, mat }, outfit: { kind, main, second, helmet }, prop). Pose: stand, sit (the seat under the hips at about 0.44) or walk (one stride). Give `onto` (and `at`) to stand it on a surface, as place_on.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          name: nameSchema,
-          preset: { type: 'string', enum: Object.keys(CHARACTER_PRESETS), description: 'default crew' },
-          seed: { type: 'integer', description: 'a random variation of the preset (face, hair, colours)' },
-          spec: { type: 'object', description: 'fields that override the preset (see the description)' },
-          pose: { type: 'string', enum: ['stand', 'sit', 'walk'], description: 'default stand' },
-          at: { ...vec3Schema, description: 'where it stands (the middle of its feet), default [0, 0, 0]; with onto only x and z count' },
-          yaw: { type: 'number', description: 'degrees: 0 faces +z, 90 faces +x, 180 faces -z' },
-          onto: { description: 'stand it on the surface of this object (or these), straight down at `at`', oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
-          replace: replaceSchema,
-        },
-        required: ['name'],
-      },
-      run: (a) => {
-        name(a.name);
-        if (objects.has(a.name) && !a.replace) fail(`"${a.name}" already exists; pass replace: true to overwrite it, or pick another name.`);
-        const preset = a.preset ?? 'crew';
-        if (!CHARACTER_PRESETS[preset]) fail(`unknown preset "${preset}"; one of ${Object.keys(CHARACTER_PRESETS).join(', ')}`);
-        if (a.spec !== undefined && (typeof a.spec !== 'object' || Array.isArray(a.spec) || a.spec === null)) fail('spec must be an object');
-        const P = CHARACTER_PRESETS[preset], o = a.spec ?? {};
-        const merged = { ...P, ...o, body: { ...P.body, ...o.body }, face: { ...P.face, ...o.face }, hair: { ...P.hair, ...o.hair }, outfit: { ...P.outfit, ...o.outfit } };
-        let spec = normalizeCharacter(merged);
-        if (a.seed !== undefined) spec = variateCharacter(spec, Math.trunc(number(a.seed, 'seed')));
-        const pose = a.pose ?? 'stand';
-        if (!['stand', 'sit', 'walk'].includes(pose)) fail('pose must be stand, sit or walk');
-        const c = buildCharacter(spec);
-        const local = merge(...posed(c.parts.map((p) => p.mesh), c.rig, pose === 'sit' ? HUMANOID_POSES.sit : pose === 'walk' ? walkPose(0.12) : (HUMANOID_POSES.bind ?? {}), { ground: true }));
-        const at = vec3(a.at, 'at', [0, 0, 0]);
-        const yaw = (number(a.yaw, 'yaw', { fallback: 0 }) * Math.PI) / 180;
-        const cy = Math.cos(yaw), sy = Math.sin(yaw);
-        let mesh = { positions: local.positions.map((p) => [at[0] + p[0] * cy + p[2] * sy, at[1] + p[1], at[2] - p[0] * sy + p[2] * cy]), faces: local.faces.map((f) => ({ ...f, v: [...f.v] })) };
-        let surface;
-        if (a.onto !== undefined) {
-          const names = [a.onto].flat();
-          const targets = names.map((n) => [n, need(n)]);
-          const top = Math.max(...targets.map(([, m]) => extent(m).max[1]));
-          surface = castRay(targets, [at[0], top + 1, at[2]], [0, -1, 0]);
-          if (!surface) fail(`nothing of ${names.join(', ')} under x ${at[0]}, z ${at[2]}`);
-          const d = [0, surface.point[1] - at[1], 0];
-          mesh = { ...mesh, positions: mesh.positions.map((p) => p.map((v, i) => v + d[i])) };
-        }
-        objects.set(a.name, mesh);
-        return { ...summary(a.name, mesh), preset, pose, base: spec.base, height: r6(spec.body.height), ...(surface ? { surface: { object: surface.object, point: rv(surface.point) } } : {}) };
       },
     },
     {
