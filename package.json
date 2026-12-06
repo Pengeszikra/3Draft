@@ -1,6 +1,6 @@
 {
   "name": "3draft",
-  "version": "26.12.6005",
+  "version": "26.12.6006",
   "description": "Minimalist AI first 3D engine: palette-texture, WASM core, WebGPU/WebGL2 renderer.",
   "type": "module",
   "main": "./dist/index.js",

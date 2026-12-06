@@ -44,3 +44,33 @@ test('the atlas: blocks stacked along z, the vertices rewritten to the block; th
   assert.deepEqual([...all.slice(18, 21)], [-5, -5, -5]);
   assert.equal(t.data.length, t.w * t.h * t.d * 4);
 });
+
+test('solidCells: only the cells wholly inside the mesh (a box on the grid keeps all its cells, a wedge none outside it)', async () => {
+  const { solidCells } = await import('./volume.js');
+  const { triangulate } = await import('./triangulate.js');
+  const soup = (m: { positions: number[][]; faces: { v: number[] }[] }) => {
+    const out: number[] = [];
+    for (const f of m.faces) {
+      const pts = f.v.map((k) => m.positions[k]!);
+      for (const t of triangulate(pts as [number, number, number][])) for (const k of t) out.push(...pts[k]!);
+    }
+    return new Float32Array(out);
+  };
+  const b = box({ size: [2, 2, 2] });
+  const solid = solidCells(soup(b), [-5, -5, -5], [10, 10, 10], 0.25);
+  assert.equal(solid.reduce((n, x) => n + x, 0), 512);
+  // a wedge: the box with its top-front edge cut away (y + z <= 1)
+  const w = { positions: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1], [-1, 1, -1], [1, 1, -1]], faces: [{ v: [0, 1, 2, 3] }, { v: [0, 4, 5, 1] }, { v: [3, 2, 5, 4] }, { v: [0, 3, 4] }, { v: [1, 5, 2] }] };
+  const ws = solidCells(soup(w), [-5, -5, -5], [10, 10, 10], 0.25);
+  let n = 0;
+  for (let k = 0; k < 10; k++)
+    for (let j = 0; j < 10; j++)
+      for (let i = 0; i < 10; i++) {
+        if (!ws[(k * 10 + j) * 10 + i]) continue;
+        n++;
+        const top = (-5 + j + 1) * 0.25, front = (-5 + k + 1) * 0.25; // the corner farthest out
+        assert.ok(top + front <= 1e-9, `cell ${i},${j},${k} sticks out`);
+        assert.ok(i >= 1 && i <= 8);
+      }
+  assert.ok(n > 200, `${n}`);
+});
