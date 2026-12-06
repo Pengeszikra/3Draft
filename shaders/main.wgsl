@@ -29,7 +29,7 @@ fn ld(p0 : vec4<f32>) -> vec4<f32> {
 struct Bones { r : array<vec4<f32>, 192>, emission : array<vec4<f32>, 16> }; // three rows per joint (MAX_BONES = 64 in gpu.ts), then emission gains
 @group(0) @binding(1) var<uniform> bones : Bones;
 
-struct VIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @location(2) col : vec3<f32>, @location(8) mat : vec4<f32>, @location(9) soft : f32, @location(12) pr : vec4<f32> };
+struct VIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @location(2) col : vec3<f32>, @location(8) mat : vec4<f32>, @location(9) soft : f32, @location(12) pr : vec4<f32>, @location(13) ed : vec3<f32>, @location(14) es : vec3<f32> };
 struct VOut {
   @builtin(position) p : vec4<f32>,
   @location(0) n : vec3<f32>,
@@ -38,6 +38,8 @@ struct VOut {
   @location(3) m : vec4<f32>,   // metal, rough, alpha, emit
   @location(4) s : f32,         // soft
   @location(5) pr : vec4<f32>,  // procedural: kind, seed, scale, amount (material.ts procOf)
+  @location(6) ed : vec3<f32>,  // the distances to the triangle's edges, in edge radii (edges.ts)
+  @location(7) es : vec3<f32>,  // those edges' sharpness: + convex, - concave, 0 none
 };
 
 @vertex fn vs(i : VIn) -> VOut {
@@ -49,11 +51,13 @@ struct VOut {
   o.m = i.mat;
   o.s = i.soft;
   o.pr = i.pr;
+  o.ed = i.ed;
+  o.es = i.es;
   return o;
 }
 
 struct SIn {
-  @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @location(2) col : vec3<f32>, @location(8) mat : vec4<f32>, @location(9) soft : f32, @location(12) pr : vec4<f32>,
+  @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @location(2) col : vec3<f32>, @location(8) mat : vec4<f32>, @location(9) soft : f32, @location(12) pr : vec4<f32>, @location(13) ed : vec3<f32>, @location(14) es : vec3<f32>,
   @location(10) j : vec4<f32>, @location(11) wt : vec4<f32>,
 };
 fn bone(k : u32, p : vec4<f32>) -> vec3<f32> {
@@ -82,6 +86,8 @@ fn bone(k : u32, p : vec4<f32>) -> vec3<f32> {
   o.m.w = o.m.w * emission;
   o.s = i.soft;
   o.pr = i.pr;
+  o.ed = i.ed;
+  o.es = i.es;
   return o;
 }
 
@@ -121,6 +127,8 @@ struct IIn {
   o.m = vec4<f32>(0.0, 0.7, 1.0, 0.0);
   o.s = 0.0;
   o.pr = vec4<f32>(0.0);
+  o.ed = vec3<f32>(9.0);
+  o.es = vec3<f32>(0.0);
   return o;
 }
 
@@ -318,7 +326,7 @@ fn shade(i0 : VOut, front : bool) -> vec4<f32> {
   if (!front) { n = -n; }
   var i = i0;
   if (i.pr.x > 0.5) {
-    let s = procedural(i.pr, i.w, n, Surf(i.c, i.m.x, i.m.y));
+    let s = procedural(i.pr, i.w, n, edgeMask(i.ed, i.es), Surf(i.c, i.m.x, i.m.y));
     i.c = s.c;
     i.m.x = s.metal;
     i.m.y = s.rough;
@@ -404,8 +412,19 @@ fn hexc(r : f32, g : f32, b : f32) -> vec3<f32> { return vec3<f32>(r, g, b) / 25
 
 struct Surf { c : vec3<f32>, metal : f32, rough : f32 };
 
-// pr: kind (1 rust, 2 marble, 3 wood, 4 granite, 5 patina), seed, scale, amount; w the point, n the normal
-fn procedural(pr : vec4<f32>, w : vec3<f32>, n : vec3<f32>, base : Surf) -> Surf {
+// the model's shape here: x how near an outer (convex) edge, y how near a crease (concave), 0..1, by its sharpness
+fn edgeMask(ed : vec3<f32>, es : vec3<f32>) -> vec2<f32> {
+  var e = vec2<f32>(0.0);
+  for (var k = 0u; k < 3u; k = k + 1u) {
+    let near = 1.0 - smoothstep(0.0, 1.0, ed[k]);
+    e = max(e, vec2<f32>(max(es[k], 0.0), max(-es[k], 0.0)) * near);
+  }
+  return e;
+}
+
+// pr: kind (1 rust, 2 marble, 3 wood, 4 granite, 5 patina, 6 worn), seed, scale, amount; w the point, n the normal, e the
+// shape (edgeMask)
+fn procedural(pr : vec4<f32>, w : vec3<f32>, n : vec3<f32>, e : vec2<f32>, base : Surf) -> Surf {
   let kind = u32(pr.x + 0.5);
   let seed = u32(pr.y + 0.5) * 1013u + 17u;
   let q = w / max(pr.z, 1e-4);
@@ -414,7 +433,7 @@ fn procedural(pr : vec4<f32>, w : vec3<f32>, n : vec3<f32>, base : Surf) -> Surf
   if (kind == 1u) {
     // rust: blotches (two scales of noise), more on what faces up, streaks running down, pitted spots; where it is, no metal
     let streak = fbm(vec3<f32>(q.x * 3.0, q.y * 0.35, q.z * 3.0), seed + 5u);
-    let r = fbm(q, seed) * 0.7 + fbm(q * 4.0, seed + 1u) * 0.3 + max(n.y, 0.0) * 0.12 + (streak - 0.5) * 0.35;
+    let r = fbm(q, seed) * 0.7 + fbm(q * 4.0, seed + 1u) * 0.3 + max(n.y, 0.0) * 0.12 + (streak - 0.5) * 0.35 + e.x * 0.35 + e.y * 0.45;
     let spots = 1.0 - smoothstep(0.08, 0.32, cells(q * 2.5, seed + 2u));
     let m = clamp(smoothstep(1.0 - amount - 0.1, 1.0 - amount + 0.1, r) + spots * amount * 0.8, 0.0, 1.0);
     let t = fbm(q * 2.0, seed + 3u);
@@ -461,6 +480,16 @@ fn procedural(pr : vec4<f32>, w : vec3<f32>, n : vec3<f32>, base : Surf) -> Surf
     s.c = mix(base.c, pc, m);
     s.metal = base.metal * (1.0 - m);
     s.rough = mix(base.rough, 0.85, m);
+  } else if (kind == 6u) {
+    // worn paint: the outer edges chipped to bare metal (broken up by noise), dirt in the creases, the paint a little uneven
+    let nz = fbm(q * 3.0, seed);
+    let chip = e.x * (0.2 + 1.6 * nz) + (vnoise(q * 12.0, seed + 1u) - 0.5) * 0.35;
+    let wear = smoothstep(0.62 - amount * 0.4, 0.7 - amount * 0.4, chip);
+    let grime = smoothstep(0.2, 0.9, e.y * (0.6 + 0.8 * fbm(q * 2.0, seed + 2u))) * (0.5 + 0.5 * amount);
+    let paint = base.c * (0.9 + 0.15 * fbm(q * 1.5, seed + 3u));
+    s.c = mix(paint, hexc(184.0, 181.0, 173.0), wear) * (1.0 - 0.55 * grime);
+    s.metal = mix(base.metal, 1.0, wear);
+    s.rough = mix(mix(base.rough, 0.3, wear), 0.95, grime * 0.7);
   }
   return s;
 }

@@ -140,8 +140,8 @@ export interface GpuSkin {
 }
 /** The most joints a GPU skin can have. */
 export declare const MAX_BONES = 64;
-/** Floats per skinned vertex: the 18 of buildVertices, then four joints and their four weights. */
-export declare const SKIN_FLOATS = 26;
+/** Floats per skinned vertex: the 24 of buildVertices, then four joints and their four weights. */
+export declare const SKIN_FLOATS = 32;
 /** One copy of a prototype: its position, orthonormal frame and color. */
 export interface Instance {
     at: Vec3;
@@ -236,13 +236,13 @@ export declare const nearPlane: (cam: Camera, mesh: {
 export declare const cornerNormals: (mesh: Mesh, crease: number, soft?: number[]) => Vec3[][];
 /**
  * Triangle list for the GPU: face normals (flat, or smoothed with `smooth` degrees), face colors and materials.
- * Float32Array, 18 floats per vertex (FLOATS).
+ * Float32Array, 24 floats per vertex (FLOATS): the last six are the shape for a procedural that reads it (edges.ts), else 0.
  */
 export declare const buildVertices: (mesh: Mesh, palette?: Palette, { smooth }?: {
     smooth?: number;
 }) => Float32Array;
 /**
- * Triangle list of a skinned figure in its bind pose: buildVertices' 18 floats per vertex, then the indices of its four
+ * Triangle list of a skinned figure in its bind pose: buildVertices' 24 floats per vertex, then the indices of its four
  * strongest joints and their weights (summing to 1). The shader moves each vertex by its joints' bone matrices.
  */
 export declare const buildSkinVertices: (meshes: Mesh[], weights: [number, number][][][], palette?: Palette, { smooth }?: {
