@@ -495,47 +495,29 @@ fn procedural(pr : vec4<f32>, w : vec3<f32>, n : vec3<f32>, e : vec2<f32>, base 
   return s;
 }
 
-// ---- volume procedurals (7 cloud, 8 foliage): the faces only mark where the object is; the ray from the eye is marched
-// through the ellipsoid in the object's box (ed: its centre, es: its half size, from buildVertices). A front face starts the
-// march; from inside the box the back faces do.
-fn fbm3(p : vec3<f32>, seed : u32) -> f32 {
-  return (vnoise(p, seed) * 0.5 + vnoise(p * 2.03, seed + 101u) * 0.25 + vnoise(p * 4.1, seed + 202u) * 0.125) / 0.875;
+// ---- volume procedurals (7 cloud, 8 foliage): the faces only mark where the object is; the ray from the eye walks the voxel
+// grid (cells `scale` wide, the world's axes) through the object's box (ed: its centre, es: its half size, from buildVertices;
+// a cell wider), one cell at a time (Amanatides & Woo); the ellipsoid in the box decides by a cell's centre which cells are
+// full. A cell costs a few hashes, nothing is smoothed. A front face
+// starts the walk; from inside the box the back faces do.
+fn cellCentre(cell : vec3<i32>, c : vec3<f32>, r : vec3<f32>, scale : f32) -> vec3<f32> {
+  return ((vec3<f32>(cell) + 0.5) * scale - c) / r;
 }
-// the cloud's density at x: a puff with a flatter bottom, its outline eaten by noise
-fn cloudDensity(x : vec3<f32>, c : vec3<f32>, r : vec3<f32>, q : vec3<f32>, seed : u32, amount : f32) -> f32 {
-  var p = (x - c) / r;
-  p.y = select(p.y * 0.85, p.y * 1.7, p.y < 0.0);
-  let lump = fbm3(q * 0.7, seed + 11u);                  // big bulges: the outline (always inside the ellipsoid)
-  let shape = 1.0 - length(p) * (0.85 + lump * 1.3);
-  let n = fbm3(q, seed) * 0.7 + vnoise(q * 3.7, seed + 9u) * 0.3;
-  return clamp((shape * 1.6 + (n - 0.5) * 0.9 + (amount - 0.5) * 0.4) * 3.0, 0.0, 1.0);
-}
-// the nearest scattered point of the cells round p: xyz where it is, w its own random number
-fn nearCell(p : vec3<f32>, seed : u32) -> vec4<f32> {
-  let i = vec3<i32>(floor(p));
-  var best = 9.0;
-  var at = vec4<f32>(0.0);
-  for (var z = -1; z <= 1; z = z + 1) {
-    for (var y = -1; y <= 1; y = y + 1) {
-      for (var x = -1; x <= 1; x = x + 1) {
-        let c = i + vec3<i32>(x, y, z);
-        let o = vec3<f32>(c) + vec3<f32>(hash3(c, seed), hash3(c, seed + 7u), hash3(c, seed + 13u));
-        let d = length(o - p);
-        if (d < best) { best = d; at = vec4<f32>(o, hash3(c, seed + 29u)); }
-      }
-    }
-  }
-  return at;
-}
-// foliage: how far x is inside a leaf clump (> 0: in a leaf); the clumps thin out towards the middle of the crown
-fn leafIn(x : vec3<f32>, c : vec3<f32>, r : vec3<f32>, scale : f32, seed : u32, amount : f32) -> f32 {
-  let p = (x - c) / r;
-  let rr = length(p);
+// foliage: is the cell a leaf block? its distance from the crown's middle (0..1), -1: empty. Clumps from coarse noise, the
+// crown fuller inside, ragged at the rim
+fn leafCell(cell : vec3<i32>, c : vec3<f32>, r : vec3<f32>, scale : f32, seed : u32, amount : f32) -> f32 {
+  let rr = length(cellCentre(cell, c, r, scale));
   if (rr > 1.0) { return -1.0; }
-  let q = x / scale;
-  let k = nearCell(q, seed);
-  let size = (0.3 + 0.25 * amount) * smoothstep(0.15, 0.75, rr) + 0.12 * amount;
-  return size - length(q - k.xyz) - (vnoise(q * 5.0, seed + 3u) - 0.5) * 0.18 - (rr - 0.85) * select(0.0, 2.0, rr > 0.85);
+  let v = vnoise(vec3<f32>(cell) * 0.35, seed) * 0.65 + hash3(cell, seed + 1u) * 0.35;
+  return select(-1.0, rr, v > 0.2 + 0.5 * smoothstep(0.55, 1.0, rr) - (amount - 0.5) * 0.3);
+}
+// cloud: the cell's density 0..1: a puff with a flatter bottom, big bulges from coarse noise
+fn cloudCell(cell : vec3<i32>, c : vec3<f32>, r : vec3<f32>, scale : f32, seed : u32, amount : f32) -> f32 {
+  var p = cellCentre(cell, c, r, scale);
+  p.y = select(p.y * 0.85, p.y * 1.7, p.y < 0.0);
+  let lump = vnoise(vec3<f32>(cell) * 0.22, seed + 11u);
+  let shape = 1.0 - length(p) * (1.0 + lump * 0.9);
+  return clamp((shape * 1.6 + (hash3(cell, seed + 2u) - 0.5) * 0.3 + (amount - 0.5) * 0.4 - 0.05) * 3.0, 0.0, 1.0);
 }
 fn volume(i0 : VOut, front : bool) -> vec4<f32> {
   let c = i0.ed;
@@ -548,74 +530,64 @@ fn volume(i0 : VOut, front : bool) -> vec4<f32> {
   let inside = all(abs(eye - c) < r);
   if (front == inside) { discard; }
   let d = normalize(i0.w - eye);
-  // the ray in the ellipsoid's unit space
-  let o = (eye - c) / r;
-  let dd = d / r;
-  let a = dot(dd, dd);
-  let b = dot(o, dd);
-  let h = b * b - a * (dot(o, o) - 1.0);
-  if (h <= 0.0) { discard; }
-  let t0 = max((-b - sqrt(h)) / a, 0.0);
-  let t1 = (-b + sqrt(h)) / a;
+  // the ray through the box (whole cells: the ellipsoid only decides which are full)
+  let ds = select(d, vec3<f32>(1e-6), abs(d) < vec3<f32>(1e-6));
+  let ta = (c - r - scale - eye) / ds;
+  let tb = (c + r + scale - eye) / ds;
+  let t0 = max(max(max(min(ta.x, tb.x), min(ta.y, tb.y)), min(ta.z, tb.z)), 0.0);
+  let t1 = min(min(max(ta.x, tb.x), max(ta.y, tb.y)), max(ta.z, tb.z));
   if (t1 <= t0) { discard; }
-  let jit = hash3(vec3<i32>(vec2<i32>(i0.p.xy), 0), 5u);
+  // the walk: q in cell units
+  let q0 = (eye + d * t0) / scale;
+  var cell = vec3<i32>(floor(q0));
+  let st = vec3<i32>(sign(d));
+  let inv = 1.0 / max(abs(d), vec3<f32>(1e-6));
+  let tDelta = inv * scale;
+  var tMax = t0 + (select(q0 - floor(q0), floor(q0) + 1.0 - q0, d > vec3<f32>(0.0))) * inv * scale;
+  let ax = abs(d);
+  var axis = select(select(2, 1, ax.y >= ax.z), 0, ax.x >= ax.y && ax.x >= ax.z); // the face the ray came in through
+  var t = t0;
   let l = normalize(u.light.xyz);
+  let lc = vec3<i32>(round(l * 1.4));
   let rmin = min(r.x, min(r.y, r.z));
-  if (kind == 7u) {
-    let steps = 40;
-    let dt = (t1 - t0) / f32(steps);
-    var tr = 1.0;
-    var col = vec3<f32>(0.0);
-    for (var k = 0; k < steps; k = k + 1) {
-      let x = eye + d * (t0 + (f32(k) + jit) * dt);
-      let den = cloudDensity(x, c, r, x / scale, seed, amount);
-      if (den > 0.002) {
-        let x1 = x + l * rmin * 0.22;
-        let x2 = x + l * rmin * 0.5;
-        let sh = exp(-(cloudDensity(x1, c, r, x1 / scale, seed, amount) + cloudDensity(x2, c, r, x2 / scale, seed, amount)) * 1.6);
-        let up = clamp(((x - c) / r).y * 0.5 + 0.5, 0.0, 1.0);
+  var tr = 1.0;
+  var col = vec3<f32>(0.0);
+  for (var k = 0; k < 160; k = k + 1) {
+    if (t >= t1) { break; }
+    let tn = min(min(tMax.x, tMax.y), min(tMax.z, t1));
+    if (kind == 8u) {
+      let rr = leafCell(cell, c, r, scale, seed, amount);
+      if (rr >= 0.0) {
+        var i = i0;
+        i.w = eye + d * t;
+        i.n = -vec3<f32>(select(0.0, f32(st.x), axis == 0), select(0.0, f32(st.y), axis == 1), select(0.0, f32(st.z), axis == 2));
+        i.pr = vec4<f32>(0.0);
+        let hv = hash3(cell, seed + 29u);
+        let tint = mix(i0.c, i0.c * vec3<f32>(1.35, 1.2, 0.55), hv * 0.45) * (0.8 + 0.4 * fract(hv * 7.31));
+        i.c = tint * (0.35 + 0.65 * smoothstep(0.35, 0.95, rr)); // deeper in the crown, darker
+        i.s = max(i0.s, 0.35);                                   // a little light comes through the leaves
+        return fogged(shade(i, true), i.w);
+      }
+    } else {
+      let den = cloudCell(cell, c, r, scale, seed, amount);
+      if (den > 0.0) {
+        let sh = exp(-(cloudCell(cell + lc, c, r, scale, seed, amount) + cloudCell(cell + lc * 2, c, r, scale, seed, amount)) * 1.1);
+        let up = clamp(cellCentre(cell, c, r, scale).y * 0.5 + 0.5, 0.0, 1.0);
         let amb = mix(mix(u.ground.rgb, u.sky.rgb, 0.5) * 0.55, u.sky.rgb * 0.9 + vec3<f32>(0.1), up);
         let lit = i0.c * (amb * 0.6 + vec3<f32>(1.0, 0.97, 0.92) * sh * 0.75);
-        let al = 1.0 - exp(-den * dt / rmin * 6.0);
+        let al = 1.0 - exp(-den * (tn - t) / rmin * 6.0);
         col = col + tr * al * lit;
         tr = tr * (1.0 - al);
         if (tr < 0.02) { break; }
       }
     }
-    if (tr > 0.995) { discard; }
-    let al = 1.0 - tr;
-    return fogged(vec4<f32>(clamp(col / al, vec3<f32>(0.0), vec3<f32>(1.0)), al * i0.m.z / 0.99), eye + d * t0);
+    // to the next cell
+    t = tn;
+    if (tMax.x <= tMax.y && tMax.x <= tMax.z) { cell.x = cell.x + st.x; tMax.x = tMax.x + tDelta.x; axis = 0; }
+    else if (tMax.y <= tMax.z) { cell.y = cell.y + st.y; tMax.y = tMax.y + tDelta.y; axis = 1; }
+    else { cell.z = cell.z + st.z; tMax.z = tMax.z + tDelta.z; axis = 2; }
   }
-  // foliage: the first leaf along the ray, refined, then lit like a surface
-  let steps = 72;
-  let dt = (t1 - t0) / f32(steps);
-  var tp = t0;
-  var hit = -1.0;
-  for (var k = 0; k <= steps; k = k + 1) {
-    let t = t0 + (f32(k) + jit * 0.5) * dt;
-    if (leafIn(eye + d * t, c, r, scale, seed, amount) > 0.0) { hit = t; break; }
-    tp = t;
-  }
-  if (hit < 0.0) { discard; }
-  var lo = tp;
-  var hi = hit;
-  for (var k = 0; k < 5; k = k + 1) {
-    let m = (lo + hi) * 0.5;
-    if (leafIn(eye + d * m, c, r, scale, seed, amount) > 0.0) { hi = m; } else { lo = m; }
-  }
-  let x = eye + d * hi;
-  let q = x / scale;
-  let cell = nearCell(q, seed);
-  let p = (x - c) / r;
-  let rr = length(p);
-  let jag = vec3<f32>(vnoise(q * 9.0, seed + 4u), vnoise(q * 9.0, seed + 5u), vnoise(q * 9.0, seed + 6u)) - 0.5;
-  let n = normalize(normalize(q - cell.xyz) + normalize(p / r) * 0.8 + jag * 0.9);
-  var i = i0;
-  i.w = x;
-  i.n = n;
-  i.pr = vec4<f32>(0.0);
-  let tint = mix(i0.c, i0.c * vec3<f32>(1.35, 1.2, 0.55), cell.w * 0.45) * (0.8 + 0.4 * fract(cell.w * 7.31));
-  i.c = tint * (0.35 + 0.65 * smoothstep(0.35, 0.95, rr)); // deeper in the crown, darker
-  i.s = max(i0.s, 0.35);                                   // a little light comes through the leaves
-  return fogged(shade(i, true), x);
+  if (kind == 8u || tr > 0.995) { discard; }
+  let al = 1.0 - tr;
+  return fogged(vec4<f32>(clamp(col / al, vec3<f32>(0.0), vec3<f32>(1.0)), al * i0.m.z / 0.99), eye + d * t0);
 }
