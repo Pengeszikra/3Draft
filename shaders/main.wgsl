@@ -145,13 +145,16 @@ struct IIn {
   return vec4<f32>(g, g, g, select(0.4, 0.55, u.light.w > 0.5));
 }
 
-// the marks: thick round-capped segments, expanded to screen-space quads, drawn over everything (no depth test)
+// the marks: thick round-capped segments, expanded to screen-space quads, drawn over everything (at the near plane); a negative
+// width (Mark.depth) marks one hidden behind the scene: its own depth, a hair (0.4 %) nearer the eye than its points
 struct MOut { @builtin(position) p : vec4<f32>, @location(0) q : vec2<f32>, @location(1) c : vec4<f32>, @location(2) h : vec3<f32>, @location(3) dsh : vec2<f32> };
 @vertex fn vsm(@builtin(vertex_index) vi : u32, @location(0) a : vec3<f32>, @location(1) b : vec3<f32>, @location(2) col : vec4<f32>, @location(3) wd : f32, @location(4) dl : vec3<f32>) -> MOut {
   var o : MOut;
+  let dep = wd < 0.0;
+  let pull = select(1.0, 0.996, dep);
   // the points are relative to the eye (buildMarks, in doubles): the eye-centred matrix keeps them exact near the camera
-  var ca = u.vpe * vec4<f32>(a, 1.0);
-  var cb = u.vpe * vec4<f32>(b, 1.0);
+  var ca = u.vpe * vec4<f32>(a * pull, 1.0);
+  var cb = u.vpe * vec4<f32>(b * pull, 1.0);
   var sa = dl.y;
   var sb = dl.z;
   // the near cut: with log depth anything just in front of the eye is drawn, but never nearer than 1e-5 of the segment's far end
@@ -164,6 +167,9 @@ struct MOut { @builtin(position) p : vec4<f32>, @location(0) q : vec2<f32>, @loc
   let half = vec2<f32>(u.res.x, u.res.y) * 0.5;
   var pa = ca.xy / ca.w * half;
   var pb = cb.xy / cb.w * half;
+  // the depth as the meshes have it (reversed: u.vpe is not, log depth is): affine on screen, it follows the cut below
+  var za = select(1.0 - ca.z / ca.w, ld(ca).z / ca.w, u.eye.w > 0.0);
+  var zb = select(1.0 - cb.z / cb.w, ld(cb).z / cb.w, u.eye.w > 0.0);
   // the screen guard band: the segment is cut to 4x the picture before the quad is built, so no corner lies far off screen (a real
   // GPU's rasteriser may mangle a triangle with a corner ~1e12 px away: a stray line across the picture)
   {
@@ -195,11 +201,15 @@ struct MOut { @builtin(position) p : vec4<f32>, @location(0) q : vec2<f32>, @loc
     cb.w = 1.0 / jb;
     pa = na;
     pb = nb;
+    let z0 = mix(za, zb, t0);
+    let z1 = mix(za, zb, t1);
+    za = z0;
+    zb = z1;
   }
   let len = length(pb - pa);
   var d = vec2<f32>(1.0, 0.0);
   if (len > 0.0001) { d = (pb - pa) / len; }
-  let hw = wd * u.res.z * 0.5;
+  let hw = abs(wd) * u.res.z * 0.5;
   let n = vec2<f32>(-d.y, d.x);
   let cx = array<f32, 6>(0.0, 1.0, 0.0, 1.0, 1.0, 0.0);
   let cy = array<f32, 6>(-1.0, -1.0, 1.0, -1.0, 1.0, 1.0);
@@ -209,7 +219,7 @@ struct MOut { @builtin(position) p : vec4<f32>, @location(0) q : vec2<f32>, @loc
   let along = mix(-ext, len + ext, t);
   let across = s * ext;
   let pos = pa + d * along + n * across;
-  o.p = vec4<f32>(pos / half, 0.0, 1.0);
+  o.p = vec4<f32>(pos / half, select(1.0, clamp(mix(za, zb, clamp(along / max(len, 1e-4), 0.0, 1.0)), 0.0, 1.0), dep), 1.0);
   o.q = vec2<f32>(along, across);
   o.c = col;
   o.h = vec3<f32>(len, hw, 0.0);

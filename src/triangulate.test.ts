@@ -130,3 +130,10 @@ test('buildEdges with a crease keeps the outline of a faceted cylinder, not ever
   faces[0].color = '#f00';
   assert.equal(buildEdges(mesh, 35).length / 6, seg * 2 + 2, 'a colour change still draws its seam');
 });
+
+test('buildMarks: a depth-tested mark (Mark.depth) carries a negative width', async () => {
+  const { buildMarks, MARK_FLOATS } = await import('./gpu.js');
+  const out = buildMarks([{ lines: [[[0, 0, 0], [1, 0, 0]]], width: 3, depth: true }, { lines: [[[0, 0, 0], [1, 0, 0]]], width: 3 }]);
+  assert.equal(out[10], -3);
+  assert.equal(out[MARK_FLOATS + 10], 3);
+});

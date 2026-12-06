@@ -60,4 +60,9 @@ export interface Mark {
     opacity?: number;
     /** dashed: the length of a dash (and of the gap after it) in CSS pixels; 0 or missing: a solid line */
     dash?: number;
+    /**
+     * true: hidden where the scene is in front of it (depth-tested), counted a hair nearer the eye than its points (0.4 % of
+     * their distance), so a line drawn on a surface stays on it; default false: over everything
+     */
+    depth?: boolean;
 }
