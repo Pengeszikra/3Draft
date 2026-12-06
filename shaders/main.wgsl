@@ -495,49 +495,34 @@ fn procedural(pr : vec4<f32>, w : vec3<f32>, n : vec3<f32>, e : vec2<f32>, base 
   return s;
 }
 
-// ---- volume procedurals (7 cloud, 8 foliage): the faces only mark where the object is; the ray from the eye walks the voxel
-// grid (cells `scale` wide, the world's axes) through the object's box (ed: its centre, es: its half size, from buildVertices;
-// a cell wider), one cell at a time (Amanatides & Woo); the ellipsoid in the box decides by a cell's centre which cells are
-// full. A cell costs a few hashes, nothing is smoothed. A front face
-// starts the walk; from inside the box the back faces do.
-fn cellCentre(cell : vec3<i32>, c : vec3<f32>, r : vec3<f32>, scale : f32) -> vec3<f32> {
-  return ((vec3<f32>(cell) + 0.5) * scale - c) / r;
-}
-// foliage: is the cell a leaf block? its distance from the crown's middle (0..1), -1: empty. Clumps from coarse noise, the
-// crown fuller inside, ragged at the rim
-fn leafCell(cell : vec3<i32>, c : vec3<f32>, r : vec3<f32>, scale : f32, seed : u32, amount : f32) -> f32 {
-  let rr = length(cellCentre(cell, c, r, scale));
-  if (rr > 1.0) { return -1.0; }
-  let v = vnoise(vec3<f32>(cell) * 0.35, seed) * 0.65 + hash3(cell, seed + 1u) * 0.35;
-  return select(-1.0, rr, v > 0.2 + 0.5 * smoothstep(0.55, 1.0, rr) - (amount - 0.5) * 0.3);
-}
-// cloud: the cell's density 0..1: a puff with a flatter bottom, big bulges from coarse noise
-fn cloudCell(cell : vec3<i32>, c : vec3<f32>, r : vec3<f32>, scale : f32, seed : u32, amount : f32) -> f32 {
-  var p = cellCentre(cell, c, r, scale);
-  p.y = select(p.y * 0.85, p.y * 1.7, p.y < 0.0);
-  let lump = vnoise(vec3<f32>(cell) * 0.22, seed + 11u);
-  let shape = 1.0 - length(p) * (1.0 + lump * 0.9);
-  return clamp((shape * 1.6 + (hash3(cell, seed + 2u) - 0.5) * 0.3 + (amount - 0.5) * 0.4 - 0.05) * 3.0, 0.0, 1.0);
+// ---- volume procedurals (7 cloud, 8 foliage), baked: the cells were decided on the CPU (volume.ts) and wait in volTex, one
+// block per part stacked along z. ed: the block's first cell, es: its size in cells, pr.y: its z in the texture, pr.z the cell
+// size. The faces only mark where the object is; the ray from the eye walks the cells in the block's box one at a time
+// (Amanatides & Woo), a single texel load each. A front face starts the walk; from inside the box the back faces do.
+@group(0) @binding(2) var volTex : texture_3d<f32>;
+fn vox(cell : vec3<i32>, org : vec3<i32>, dims : vec3<i32>, zoff : i32) -> vec4<f32> {
+  let g = cell - org;
+  if (any(g < vec3<i32>(0)) || any(g >= dims)) { return vec4<f32>(0.0); }
+  return textureLoad(volTex, vec3<i32>(g.x, g.y, g.z + zoff), 0);
 }
 fn volume(i0 : VOut, front : bool) -> vec4<f32> {
-  let c = i0.ed;
-  let r = i0.es;
+  let org = vec3<i32>(round(i0.ed));
+  let dims = vec3<i32>(round(i0.es));
+  let zoff = i32(round(i0.pr.y));
   let kind = u32(i0.pr.x + 0.5);
-  let seed = u32(i0.pr.y + 0.5) * 1013u + 17u;
   let scale = max(i0.pr.z, 1e-4);
-  let amount = i0.pr.w;
+  let lo = vec3<f32>(org) * scale;
+  let hi = vec3<f32>(org + dims) * scale;
   let eye = u.eye.xyz;
-  let inside = all(abs(eye - c) < r);
+  let inside = all(eye > lo) && all(eye < hi);
   if (front == inside) { discard; }
   let d = normalize(i0.w - eye);
-  // the ray through the box (whole cells: the ellipsoid only decides which are full)
   let ds = select(d, vec3<f32>(1e-6), abs(d) < vec3<f32>(1e-6));
-  let ta = (c - r - scale - eye) / ds;
-  let tb = (c + r + scale - eye) / ds;
+  let ta = (lo - eye) / ds;
+  let tb = (hi - eye) / ds;
   let t0 = max(max(max(min(ta.x, tb.x), min(ta.y, tb.y)), min(ta.z, tb.z)), 0.0);
   let t1 = min(min(max(ta.x, tb.x), max(ta.y, tb.y)), max(ta.z, tb.z));
   if (t1 <= t0) { discard; }
-  // the walk: q in cell units
   let q0 = (eye + d * t0) / scale;
   var cell = vec3<i32>(floor(q0));
   let st = vec3<i32>(sign(d));
@@ -549,37 +534,32 @@ fn volume(i0 : VOut, front : bool) -> vec4<f32> {
   var t = t0;
   let l = normalize(u.light.xyz);
   let lc = vec3<i32>(round(l * 1.4));
-  let rmin = min(r.x, min(r.y, r.z));
+  let span = f32(min(dims.x, min(dims.y, dims.z))) * scale * 0.5;
   var tr = 1.0;
   var col = vec3<f32>(0.0);
-  for (var k = 0; k < 160; k = k + 1) {
+  let n = dims.x + dims.y + dims.z + 2;
+  for (var k = 0; k < n; k = k + 1) {
     if (t >= t1) { break; }
     let tn = min(min(tMax.x, tMax.y), min(tMax.z, t1));
+    let v = vox(cell, org, dims, zoff);
     if (kind == 8u) {
-      let rr = leafCell(cell, c, r, scale, seed, amount);
-      if (rr >= 0.0) {
+      if (v.x > 0.5) {
         var i = i0;
         i.w = eye + d * t;
         i.n = -vec3<f32>(select(0.0, f32(st.x), axis == 0), select(0.0, f32(st.y), axis == 1), select(0.0, f32(st.z), axis == 2));
         i.pr = vec4<f32>(0.0);
-        let hv = hash3(cell, seed + 29u);
-        let tint = mix(i0.c, i0.c * vec3<f32>(1.35, 1.2, 0.55), hv * 0.45) * (0.8 + 0.4 * fract(hv * 7.31));
-        i.c = tint * (0.35 + 0.65 * smoothstep(0.35, 0.95, rr)); // deeper in the crown, darker
-        i.s = max(i0.s, 0.35);                                   // a little light comes through the leaves
+        i.c = mix(i0.c, i0.c * vec3<f32>(1.35, 1.2, 0.55), v.z * 0.45) * (0.8 + 0.4 * fract(v.z * 7.31)) * v.y;
+        i.s = max(i0.s, 0.35); // a little light comes through the leaves
         return fogged(shade(i, true), i.w);
       }
-    } else {
-      let den = cloudCell(cell, c, r, scale, seed, amount);
-      if (den > 0.0) {
-        let sh = exp(-(cloudCell(cell + lc, c, r, scale, seed, amount) + cloudCell(cell + lc * 2, c, r, scale, seed, amount)) * 1.1);
-        let up = clamp(cellCentre(cell, c, r, scale).y * 0.5 + 0.5, 0.0, 1.0);
-        let amb = mix(mix(u.ground.rgb, u.sky.rgb, 0.5) * 0.55, u.sky.rgb * 0.9 + vec3<f32>(0.1), up);
-        let lit = i0.c * (amb * 0.6 + vec3<f32>(1.0, 0.97, 0.92) * sh * 0.75);
-        let al = 1.0 - exp(-den * (tn - t) / rmin * 6.0);
-        col = col + tr * al * lit;
-        tr = tr * (1.0 - al);
-        if (tr < 0.02) { break; }
-      }
+    } else if (v.x > 0.0) {
+      let sh = exp(-(vox(cell + lc, org, dims, zoff).x + vox(cell + lc * 2, org, dims, zoff).x) * 1.1);
+      let amb = mix(mix(u.ground.rgb, u.sky.rgb, 0.5) * 0.55, u.sky.rgb * 0.9 + vec3<f32>(0.1), v.y);
+      let lit = i0.c * (amb * 0.6 + vec3<f32>(1.0, 0.97, 0.92) * sh * 0.75);
+      let al = 1.0 - exp(-v.x * (tn - t) / span * 6.0);
+      col = col + tr * al * lit;
+      tr = tr * (1.0 - al);
+      if (tr < 0.02) { break; }
     }
     // to the next cell
     t = tn;

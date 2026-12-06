@@ -14,6 +14,7 @@ import type { Palette } from './material.js';
 import type { Axes, Camera, Fit, Mark, Mesh, Vec3, ViewName, ViewSpec } from './types.js';
 import { planetInstances, PLANET_WGSL, PLANET_FLOATS, inv4 } from './planet.js';
 import { MAIN_WGSL } from './shaders.js';
+import { createVolumeAtlas } from './volume.js';
 import type { Planet } from './planet.js';
 
 type Handle = any; // a GPU object: buffers, textures and pipelines are used through duck typing
@@ -548,7 +549,6 @@ export const buildSkinVertices = (
     });
     const corners = smooth > 0 ? cornerNormals(mesh, smooth, mesh.faces.map((f) => surfaceOf(f, palette).soft)) : null;
     let sharp: ((fi: number, k: number) => number) | null = null;
-    let parts: ((fi: number) => number[]) | null = null;
     mesh.faces.forEach((face, fi) => {
       const pts = face.v.map((k) => mesh.positions[k]);
       const flat = pts |> faceNormal |> norm;
@@ -556,12 +556,11 @@ export const buildSkinVertices = (
       const c = rgb(s.color);
       const mat = [s.metal, s.rough, s.alpha, s.emit];
       if (s.edge > 0) sharp ??= edgeSharpness(mesh);
-      if (s.volume) parts ??= partBounds(mesh, (i) => surfaceOf(mesh.faces[i], palette).volume);
-      const vol = s.volume ? parts!(fi) : null;
       for (const tri of triangulate(pts)) {
         const e = s.edge > 0 ? triangleEdges(pts, tri, (k) => sharp!(fi, k), s.edge) : null;
         tri.forEach((k, j) => {
-          out.set([...pts[k], ...(corners ? corners[fi][k] : flat), ...c, ...mat, s.soft, ...s.proc, ...(vol ?? (e ? e[j] : NO_EDGE)), ...four[face.v[k]]], o);
+          // (a volume procedural on a skin: its base surface, the cells are not baked for a bending figure)
+          out.set([...pts[k], ...(corners ? corners[fi][k] : flat), ...c, ...mat, s.soft, ...s.proc, ...(e ? e[j] : NO_EDGE), ...four[face.v[k]]], o);
           o += SKIN_FLOATS;
         });
       }
@@ -675,6 +674,7 @@ export const createGpu = async (
     entries: [
       { binding: 0, visibility: 1 | 2, buffer: { type: 'uniform' } },
       { binding: 1, visibility: 1, buffer: { type: 'uniform' } }, // the bones of a skin
+      { binding: 2, visibility: 2, texture: { sampleType: 'float', viewDimension: '3d' } }, // the baked volume cells (volume.ts)
     ],
   });
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindLayout] });
@@ -791,9 +791,25 @@ export const createGpu = async (
   const uniforms = device.createBuffer({ size: 816, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const boneBuffer = device.createBuffer({ size: MAX_BONES * 52, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const emission = new Float32Array(MAX_BONES);
-  const entries = [{ binding: 0, resource: { buffer: uniforms } }, { binding: 1, resource: { buffer: boneBuffer } }];
-  const bind = device.createBindGroup({ layout: bindLayout, entries });
-  const instBind = device.createBindGroup({ layout: bindLayout, entries });
+  // the volume procedurals' cells, one 3D texture (an empty texel while there are none)
+  const volAtlas = createVolumeAtlas(device.limits?.maxTextureDimension3D ?? 2048);
+  let volTexture: Handle = null;
+  let volKey = '';
+  let bind: Handle = null;
+  let instBind: Handle = null;
+  const volumeUpload = (t: { data: Uint8Array; w: number; h: number; d: number; key: string } | null) => {
+    const key = t?.key ?? '';
+    if (volTexture && key === volKey) return;
+    volKey = key;
+    volTexture?.destroy();
+    const [w, h, d] = t ? [t.w, t.h, t.d] : [1, 1, 1];
+    volTexture = device.createTexture({ size: [w, h, d], dimension: '3d', format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: volTexture }, t ? t.data : new Uint8Array(4), { bytesPerRow: w * 4, rowsPerImage: h }, [w, h, d]);
+    const entries = [{ binding: 0, resource: { buffer: uniforms } }, { binding: 1, resource: { buffer: boneBuffer } }, { binding: 2, resource: volTexture.createView({ dimension: '3d' }) }];
+    bind = device.createBindGroup({ layout: bindLayout, entries });
+    instBind = device.createBindGroup({ layout: bindLayout, entries });
+  };
+  volumeUpload(null);
   const skinVerts = skinCache();
   let skinSolid: Handle = null;
   let skinSolidCap = 0;
@@ -905,8 +921,10 @@ export const createGpu = async (
       let at = 0;
       glassTris = [];
       partRanges = [];
+      volAtlas.begin();
       built.forEach((v, pi) => {
         all.set(v, at);
+        volAtlas.place(all, at, v.length, FLOATS);
         const from = solidLen;
         for (let o = at; o < at + v.length; o += tri) {
           if (all[o + 11] < 1) {
@@ -924,6 +942,7 @@ export const createGpu = async (
         }
       });
       glassSource = all;
+      volumeUpload(volAtlas.texture());
       glassEye = '';
       const verts = solid.subarray(0, solidLen);
       if (verts.byteLength > capacity) {
