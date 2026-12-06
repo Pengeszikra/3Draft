@@ -5,8 +5,8 @@ import { buildVertices } from './gpu.js';
 import { box } from './index.js';
 test('surfaceOf: palette entry, defaults, clamping, fallback', () => {
     const palette = { steel: { color: '#8899aa', metal: 1, rough: 0.3 }, odd: { color: '#000000', alpha: 7, emit: -2 } };
-    assert.deepEqual(surfaceOf({ mat: 'steel', color: '#ff0000' }, palette), { color: '#8899aa', metal: 1, rough: 0.3, alpha: 1, emit: 0, soft: 0, proc: [0, 0, 0, 0], edge: 0 });
-    assert.deepEqual(surfaceOf({ color: '#ff0000' }, palette), { color: '#ff0000', metal: 0, rough: 0.7, alpha: 1, emit: 0, soft: 0, proc: [0, 0, 0, 0], edge: 0 }, 'no mat: the face color');
+    assert.deepEqual(surfaceOf({ mat: 'steel', color: '#ff0000' }, palette), { color: '#8899aa', metal: 1, rough: 0.3, alpha: 1, emit: 0, soft: 0, proc: [0, 0, 0, 0], edge: 0, volume: false });
+    assert.deepEqual(surfaceOf({ color: '#ff0000' }, palette), { color: '#ff0000', metal: 0, rough: 0.7, alpha: 1, emit: 0, soft: 0, proc: [0, 0, 0, 0], edge: 0, volume: false }, 'no mat: the face color');
     assert.equal(surfaceOf({ mat: 'missing', color: '#123456' }, palette).color, '#123456', 'unknown name: the face color');
     assert.equal(surfaceOf({}, palette).color, '#c8c8c8');
     const odd = surfaceOf({ mat: 'odd' }, palette);
@@ -29,7 +29,7 @@ test('a procedural: by name, its seed, scale and amount (unknown kinds and none:
     assert.deepEqual(procOf({ kind: 'plaid' }), [0, 0, 0, 0]);
     assert.deepEqual(procOf(undefined), [0, 0, 0, 0]);
     assert.equal(procOf({ kind: 'wood', amount: 3 })[3], 1, 'amount stops at 1');
-    assert.deepEqual(PROCEDURALS, ['rust', 'marble', 'wood', 'granite', 'patina', 'worn']);
+    assert.deepEqual(PROCEDURALS, ['rust', 'marble', 'wood', 'granite', 'patina', 'worn', 'cloud', 'foliage']);
     const m = box({ color: '#ff0000' });
     m.faces[0].mat = 'iron';
     const v = buildVertices(m, { iron: { color: '#5a5d60', metal: 0.9, procedural: { kind: 'rust', seed: 3, scale: 0.5, amount: 0.25 } } });

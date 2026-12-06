@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { edgeSharpness, triangleEdges } from './edges.js';
+import { edgeSharpness, partBounds, triangleEdges } from './edges.js';
 import { buildVertices } from './gpu.js';
 import { box } from './index.js';
 import type { Mesh, Vec3 } from './types.js';
@@ -37,4 +37,20 @@ test('buildVertices carries the shape only for a procedural that reads it', () =
   const sharp = worn.slice(21, 24);
   assert.ok([...sharp].filter((x) => Math.abs(x - 1) < 1e-6).length === 2, `two real edges, one diagonal: ${[...sharp]}`);
   assert.ok(worn[18]! > 1, 'a corner far from its opposite edge (in radii)');
+});
+
+test('partBounds: each joined part gets its own box; a volume procedural carries it instead of the edges', () => {
+  const a = box();
+  const b = box();
+  const m: Mesh = { positions: [...a.positions, ...b.positions.map((p) => [p[0] + 5, p[1] * 2, p[2]] as Vec3)], faces: [...a.faces, ...b.faces.map((f) => ({ ...f, v: f.v.map((k) => k + a.positions.length) }))] };
+  const pb = partBounds(m);
+  const [ca, cb] = [pb(0), pb(6)];
+  assert.deepEqual(pb(5), ca);
+  assert.deepEqual(pb(11), cb);
+  assert.ok(Math.abs(cb[0]! - ca[0]! - 5) < 1e-9 && Math.abs(cb[4]! - 2 * ca[4]!) < 1e-9, `${ca} / ${cb}`);
+  for (const f of m.faces) f.mat = 'puff';
+  const v = buildVertices(m, { puff: { color: '#ffffff', procedural: { kind: 'cloud' } } });
+  assert.equal(v[14], 7, 'cloud is kind 7');
+  assert.deepEqual([...v.slice(18, 24)].map((x) => +x.toFixed(5)), ca.map((x) => +x.toFixed(5)));
+  assert.ok(v[11]! < 1, 'a cloud is drawn with the see-through faces');
 });

@@ -90,3 +90,41 @@ export const triangleEdges = (pts: Vec3[], tri: number[], sharp: (k: number) => 
     [0, 0, h(C, A, B) / r, ...s],
   ];
 };
+
+/**
+ * The bounding boxes of a mesh's parts (faces joined by a shared corner, matched by position) for the volume procedurals:
+ * `(fi) => [centre x, y, z, half size x, y, z]` of the part face `fi` belongs to. Only the faces `use` picks are joined and
+ * measured (the others get their own box, never asked for).
+ */
+export const partBounds = (mesh: Mesh, use: (fi: number) => boolean = () => true): ((fi: number) => number[]) => {
+  const key = (p: Vec3) => p.map((c) => Math.round(c * 1e5)).join(',');
+  const up = mesh.faces.map((_, i) => i);
+  const find = (i: number): number => {
+    while (up[i] !== i) i = up[i] = up[up[i]];
+    return i;
+  };
+  const first = new Map<string, number>();
+  mesh.faces.forEach((f, fi) => {
+    if (!use(fi)) return;
+    for (const k of f.v) {
+      const id = key(mesh.positions[k]);
+      const o = first.get(id);
+      if (o === undefined) first.set(id, fi);
+      else up[find(fi)] = find(o);
+    }
+  });
+  const box = new Map<number, number[]>(); // root -> min xyz, max xyz
+  mesh.faces.forEach((f, fi) => {
+    if (!use(fi)) return;
+    const r = find(fi);
+    const b = box.get(r) ?? [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const k of f.v) {
+      const p = mesh.positions[k];
+      for (let a = 0; a < 3; a++) (b[a] = Math.min(b[a], p[a])), (b[a + 3] = Math.max(b[a + 3], p[a]));
+    }
+    box.set(r, b);
+  });
+  const out = new Map<number, number[]>();
+  for (const [r, b] of box) out.set(r, [0, 1, 2].map((a) => (b[a] + b[a + 3]) / 2).concat([0, 1, 2].map((a) => Math.max(1e-4, (b[a + 3] - b[a]) / 2))));
+  return (fi) => out.get(find(fi)) ?? [0, 0, 0, 0, 0, 0];
+};

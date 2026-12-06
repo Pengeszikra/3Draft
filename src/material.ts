@@ -30,7 +30,8 @@ export interface Material {
    * `seed` (another pattern of the same kind), `scale` (the size of its features in model units, default 0.25) and `amount`
    * (0..1: how much of it, default 0.5). The colour, metal and rough above are its base (rust: the iron under it). The GPU
    * renderers draw it; the SVG export and the software renderers show the base. `worn` and `rust` follow the model's shape:
-   * its outer edges and its creases (edges.ts), in a band `edge` model units wide (default 0.05).
+   * its outer edges and its creases (edges.ts), in a band `edge` model units wide (default 0.05). `cloud` and `foliage` fill
+   * the volume: the ellipsoid in the object's bounding box, marched per pixel (VOLUME_PROCEDURALS).
    */
   procedural?: Procedural;
 }
@@ -43,10 +44,16 @@ export interface Procedural {
   edge?: number;
 }
 /** The procedurals the shaders know (their number in the shaders is the index + 1; 0: none). */
-export const PROCEDURALS = ['rust', 'marble', 'wood', 'granite', 'patina', 'worn'] as const;
+export const PROCEDURALS = ['rust', 'marble', 'wood', 'granite', 'patina', 'worn', 'cloud', 'foliage'] as const;
 export const PROCEDURAL_DEFAULTS = { seed: 1, scale: 0.25, amount: 0.5, edge: 0.05 } as const;
 /** The procedurals that read the model's shape (the edge attributes of buildVertices). */
 export const EDGE_PROCEDURALS: readonly string[] = ['rust', 'worn'];
+/**
+ * The procedurals that fill the volume instead of painting the surface: the shaders march the ray through the ellipsoid in
+ * the object's bounding box (buildVertices hands it over in place of the edge data); the faces only mark where it is.
+ * cloud: a lit, see-through puff (drawn with the see-through faces); foliage: a crown of leaf clumps, solid where it is.
+ */
+export const VOLUME_PROCEDURALS: readonly string[] = ['cloud', 'foliage'];
 export type Palette = Record<string, Material>;
 
 /** What a face is made of, all numbers filled in. */
@@ -61,6 +68,8 @@ export interface Surface {
   proc: [number, number, number, number];
   /** The edge band's width (model units) when the procedural reads the shape, else 0. */
   edge: number;
+  /** The procedural fills the object's volume (VOLUME_PROCEDURALS). */
+  volume: boolean;
 }
 
 /** A procedural as four numbers for the shaders (an unknown kind: none). */
@@ -80,14 +89,17 @@ export const DEFAULTS = { metal: 0, rough: 0.7, alpha: 1, emit: 0, soft: 0 } as 
 /** The surface of a face: its palette entry when it names one, else just its color with default properties. */
 export const surfaceOf = (face: Pick<Face, 'color' | 'mat'>, palette?: Palette): Surface => {
   const m = face.mat !== undefined ? palette?.[face.mat] : undefined;
+  const kind = m?.procedural?.kind;
+  const volume = kind !== undefined && VOLUME_PROCEDURALS.includes(kind);
   return {
     color: m?.color ?? face.color ?? FALLBACK_COLOR,
     metal: clamp(m?.metal, DEFAULTS.metal),
     rough: clamp(m?.rough, DEFAULTS.rough),
-    alpha: clamp(m?.alpha, DEFAULTS.alpha),
+    alpha: kind === 'cloud' ? Math.min(0.99, clamp(m?.alpha, DEFAULTS.alpha)) : clamp(m?.alpha, DEFAULTS.alpha), // (a cloud is blended: with the see-through faces)
     emit: clamp(m?.emit, DEFAULTS.emit, EMIT_MAX),
     soft: clamp(m?.soft, DEFAULTS.soft),
     proc: procOf(m?.procedural),
     edge: m?.procedural && EDGE_PROCEDURALS.includes(m.procedural.kind) ? Math.max(1e-6, typeof m.procedural.edge === 'number' && m.procedural.edge > 0 ? m.procedural.edge : PROCEDURAL_DEFAULTS.edge) : 0,
+    volume,
   };
 };

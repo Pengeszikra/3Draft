@@ -236,7 +236,8 @@ export declare const nearPlane: (cam: Camera, mesh: {
 export declare const cornerNormals: (mesh: Mesh, crease: number, soft?: number[]) => Vec3[][];
 /**
  * Triangle list for the GPU: face normals (flat, or smoothed with `smooth` degrees), face colors and materials.
- * Float32Array, 24 floats per vertex (FLOATS): the last six are the shape for a procedural that reads it (edges.ts), else 0.
+ * Float32Array, 24 floats per vertex (FLOATS): the last six are the shape for a procedural that reads it (edges.ts), else 0;
+ * for a volume procedural (cloud, foliage) its part's bounding box instead: centre and half size (edges.ts partBounds).
  */
 export declare const buildVertices: (mesh: Mesh, palette?: Palette, { smooth }?: {
     smooth?: number;

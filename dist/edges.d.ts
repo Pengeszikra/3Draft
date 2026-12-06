@@ -11,3 +11,9 @@ export declare const edgeSharpness: (mesh: Mesh) => ((fi: number, k: number) => 
  * sharpness (a diagonal of the triangulation is not an edge: 0). → [[d0 d1 d2, s0 s1 s2] for a, for b, for c]
  */
 export declare const triangleEdges: (pts: Vec3[], tri: number[], sharp: (k: number) => number, radius: number) => number[][];
+/**
+ * The bounding boxes of a mesh's parts (faces joined by a shared corner, matched by position) for the volume procedurals:
+ * `(fi) => [centre x, y, z, half size x, y, z]` of the part face `fi` belongs to. Only the faces `use` picks are joined and
+ * measured (the others get their own box, never asked for).
+ */
+export declare const partBounds: (mesh: Mesh, use?: (fi: number) => boolean) => ((fi: number) => number[]);
