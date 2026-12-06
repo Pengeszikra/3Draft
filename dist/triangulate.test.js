@@ -37,7 +37,7 @@ test('a reflex corner: no triangle covers the notch of the V', () => {
 test('buildVertices and pick use the clipped triangles of a concave face', () => {
     const mesh = { positions: L, faces: [{ v: [5, 4, 3, 2, 1, 0], color: '#aaaaaa' }] }; // facing up
     const verts = buildVertices(mesh);
-    assert.equal(verts.length / 14, (L.length - 2) * 3);
+    assert.equal(verts.length / 18, (L.length - 2) * 3);
     const cam = makeCamera('top', mesh, 400);
     const at = (p) => {
         const s = project(cam, p);

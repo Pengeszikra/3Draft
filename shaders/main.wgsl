@@ -29,7 +29,7 @@ fn ld(p0 : vec4<f32>) -> vec4<f32> {
 struct Bones { r : array<vec4<f32>, 192>, emission : array<vec4<f32>, 16> }; // three rows per joint (MAX_BONES = 64 in gpu.ts), then emission gains
 @group(0) @binding(1) var<uniform> bones : Bones;
 
-struct VIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @location(2) col : vec3<f32>, @location(8) mat : vec4<f32>, @location(9) soft : f32 };
+struct VIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @location(2) col : vec3<f32>, @location(8) mat : vec4<f32>, @location(9) soft : f32, @location(12) pr : vec4<f32> };
 struct VOut {
   @builtin(position) p : vec4<f32>,
   @location(0) n : vec3<f32>,
@@ -37,6 +37,7 @@ struct VOut {
   @location(2) w : vec3<f32>,
   @location(3) m : vec4<f32>,   // metal, rough, alpha, emit
   @location(4) s : f32,         // soft
+  @location(5) pr : vec4<f32>,  // procedural: kind, seed, scale, amount (material.ts procOf)
 };
 
 @vertex fn vs(i : VIn) -> VOut {
@@ -47,11 +48,12 @@ struct VOut {
   o.w = i.pos;
   o.m = i.mat;
   o.s = i.soft;
+  o.pr = i.pr;
   return o;
 }
 
 struct SIn {
-  @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @location(2) col : vec3<f32>, @location(8) mat : vec4<f32>, @location(9) soft : f32,
+  @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @location(2) col : vec3<f32>, @location(8) mat : vec4<f32>, @location(9) soft : f32, @location(12) pr : vec4<f32>,
   @location(10) j : vec4<f32>, @location(11) wt : vec4<f32>,
 };
 fn bone(k : u32, p : vec4<f32>) -> vec3<f32> {
@@ -79,6 +81,7 @@ fn bone(k : u32, p : vec4<f32>) -> vec3<f32> {
   o.m = i.mat;
   o.m.w = o.m.w * emission;
   o.s = i.soft;
+  o.pr = i.pr;
   return o;
 }
 
@@ -117,6 +120,7 @@ struct IIn {
   o.w = w;
   o.m = vec4<f32>(0.0, 0.7, 1.0, 0.0);
   o.s = 0.0;
+  o.pr = vec4<f32>(0.0);
   return o;
 }
 
@@ -309,9 +313,16 @@ fn fogged(c : vec4<f32>, w : vec3<f32>) -> vec4<f32> {
   return fogged(shade(i, front), i.w);
 }
 
-fn shade(i : VOut, front : bool) -> vec4<f32> {
-  var n = normalize(i.n);
+fn shade(i0 : VOut, front : bool) -> vec4<f32> {
+  var n = normalize(i0.n);
   if (!front) { n = -n; }
+  var i = i0;
+  if (i.pr.x > 0.5) {
+    let s = procedural(i.pr, i.w, n, Surf(i.c, i.m.x, i.m.y));
+    i.c = s.c;
+    i.m.x = s.metal;
+    i.m.y = s.rough;
+  }
   let l = normalize(u.light.xyz);
   let v = normalize(u.eye.xyz - i.w);
   if (u.light.w > 0.5) {
@@ -339,4 +350,117 @@ fn shade(i : VOut, front : bool) -> vec4<f32> {
   lit = lit + i.c * glowAt(i.w, n) * (1.0 - metal);
   lit = mix(lit, i.c * 1.15, min(i.m.w, 1.0)); // the plain look: emit 0..1 fades to flat colour, more does not add
   return vec4<f32>(clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0)), i.m.z);
+}
+
+// ---- procedural surfaces (material.procedural): per pixel, from the point in space, no UV and no texture. The noise is
+// built on an integer hash (PCG), so every renderer that ports it gives the same pattern for the same seed.
+fn pcg(v : u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+fn hash3(c : vec3<i32>, seed : u32) -> f32 {
+  return f32(pcg(bitcast<u32>(c.x) ^ pcg(bitcast<u32>(c.y) ^ pcg(bitcast<u32>(c.z) ^ pcg(seed))))) / 4294967295.0;
+}
+// value noise 0..1, smooth between the lattice points
+fn vnoise(p : vec3<f32>, seed : u32) -> f32 {
+  let i = vec3<i32>(floor(p));
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = mix(hash3(i, seed), hash3(i + vec3<i32>(1, 0, 0), seed), u.x);
+  let b = mix(hash3(i + vec3<i32>(0, 1, 0), seed), hash3(i + vec3<i32>(1, 1, 0), seed), u.x);
+  let c = mix(hash3(i + vec3<i32>(0, 0, 1), seed), hash3(i + vec3<i32>(1, 0, 1), seed), u.x);
+  let d = mix(hash3(i + vec3<i32>(0, 1, 1), seed), hash3(i + vec3<i32>(1, 1, 1), seed), u.x);
+  return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+}
+// five octaves, 0..1
+fn fbm(p : vec3<f32>, seed : u32) -> f32 {
+  var s = 0.0;
+  var a = 0.5;
+  var q = p;
+  for (var k = 0u; k < 5u; k = k + 1u) {
+    s = s + a * vnoise(q, seed + k * 101u);
+    q = q * 2.03;
+    a = a * 0.5;
+  }
+  return s / 0.96875;
+}
+// the distance to the nearest of the scattered points (Worley F1), about 0..1
+fn cells(p : vec3<f32>, seed : u32) -> f32 {
+  let i = vec3<i32>(floor(p));
+  var best = 9.0;
+  for (var z = -1; z <= 1; z = z + 1) {
+    for (var y = -1; y <= 1; y = y + 1) {
+      for (var x = -1; x <= 1; x = x + 1) {
+        let c = i + vec3<i32>(x, y, z);
+        let o = vec3<f32>(hash3(c, seed), hash3(c, seed + 7u), hash3(c, seed + 13u));
+        best = min(best, length(vec3<f32>(c) + o - p));
+      }
+    }
+  }
+  return best;
+}
+fn hexc(r : f32, g : f32, b : f32) -> vec3<f32> { return vec3<f32>(r, g, b) / 255.0; }
+
+struct Surf { c : vec3<f32>, metal : f32, rough : f32 };
+
+// pr: kind (1 rust, 2 marble, 3 wood, 4 granite, 5 patina), seed, scale, amount; w the point, n the normal
+fn procedural(pr : vec4<f32>, w : vec3<f32>, n : vec3<f32>, base : Surf) -> Surf {
+  let kind = u32(pr.x + 0.5);
+  let seed = u32(pr.y + 0.5) * 1013u + 17u;
+  let q = w / max(pr.z, 1e-4);
+  let amount = pr.w;
+  var s = base;
+  if (kind == 1u) {
+    // rust: blotches (two scales of noise), more on what faces up, streaks running down, pitted spots; where it is, no metal
+    let streak = fbm(vec3<f32>(q.x * 3.0, q.y * 0.35, q.z * 3.0), seed + 5u);
+    let r = fbm(q, seed) * 0.7 + fbm(q * 4.0, seed + 1u) * 0.3 + max(n.y, 0.0) * 0.12 + (streak - 0.5) * 0.35;
+    let spots = 1.0 - smoothstep(0.08, 0.32, cells(q * 2.5, seed + 2u));
+    let m = clamp(smoothstep(1.0 - amount - 0.1, 1.0 - amount + 0.1, r) + spots * amount * 0.8, 0.0, 1.0);
+    let t = fbm(q * 2.0, seed + 3u);
+    var rc = mix(hexc(61.0, 36.0, 22.0), hexc(139.0, 58.0, 26.0), smoothstep(0.3, 0.6, t));
+    rc = mix(rc, hexc(181.0, 86.0, 42.0), smoothstep(0.55, 0.8, t) * 0.8);
+    s.c = mix(base.c, rc, m);
+    s.metal = base.metal * (1.0 - m);
+    s.rough = mix(base.rough, 0.92, m);
+  } else if (kind == 2u) {
+    // marble: dark veins along a turbulent wave, polished
+    let t = q.x * 0.8 + q.y * 0.45 + q.z * 0.3 + fbm(q * 0.9, seed) * (2.0 + 6.0 * amount);
+    let v = pow(1.0 - abs(sin(t * 3.14159)), 4.0) * 0.75;
+    let fine = pow(1.0 - abs(sin((t * 2.7 + fbm(q * 3.0, seed + 1u) * 3.0) * 3.14159)), 40.0) * 0.25;
+    let cloud = fbm(q * 1.7, seed + 2u);
+    s.c = mix(base.c * (0.92 + 0.12 * cloud), base.c * 0.28 + hexc(18.0, 20.0, 24.0), clamp(v + fine, 0.0, 1.0));
+    s.metal = 0.0;
+    s.rough = min(base.rough, 0.22);
+  } else if (kind == 3u) {
+    // wood: rings round the up axis (wobbled), late wood darker, fine grain along the length
+    let r = length(q.xz) + fbm(vec3<f32>(q.x, q.y * 0.15, q.z), seed) * (0.6 + 1.4 * amount);
+    let ring = fract(r * 2.2);
+    let late = smoothstep(0.55, 0.95, ring) * (1.0 - smoothstep(0.95, 1.0, ring));
+    let grain = fbm(vec3<f32>(q.x * 14.0, q.y * 0.7, q.z * 14.0), seed + 1u);
+    s.c = base.c * (1.0 - 0.42 * late) * (0.88 + 0.22 * grain);
+    s.metal = 0.0;
+    s.rough = max(base.rough, 0.6);
+  } else if (kind == 4u) {
+    // granite: a speckle of dark and light grains over a mottled ground
+    let g = fbm(q * 0.8, seed);
+    let dark = smoothstep(0.74 - amount * 0.16, 0.8 - amount * 0.16, vnoise(q * 24.0, seed + 1u));
+    let light = smoothstep(0.78, 0.84, vnoise(q * 19.0 + vec3<f32>(17.0), seed + 2u));
+    var c = base.c * (0.85 + 0.3 * g);
+    c = mix(c, hexc(34.0, 32.0, 34.0), dark * 0.9);
+    c = mix(c, hexc(236.0, 228.0, 222.0), light * 0.8);
+    s.c = c;
+    s.metal = 0.0;
+    s.rough = mix(base.rough, 0.45, 0.5);
+  } else if (kind == 5u) {
+    // patina: green-blue verdigris over copper, thick where it faces up and in blotches, the copper stays bright between
+    let r = fbm(q, seed) * 0.75 + fbm(q * 5.0, seed + 1u) * 0.25 + max(n.y, 0.0) * 0.18;
+    let m = smoothstep(1.0 - amount - 0.12, 1.0 - amount + 0.12, r);
+    let t = fbm(q * 3.0, seed + 2u);
+    let pc = mix(hexc(63.0, 140.0, 118.0), hexc(140.0, 205.0, 180.0), t);
+    s.c = mix(base.c, pc, m);
+    s.metal = base.metal * (1.0 - m);
+    s.rough = mix(base.rough, 0.85, m);
+  }
+  return s;
 }

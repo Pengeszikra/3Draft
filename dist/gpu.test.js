@@ -76,12 +76,12 @@ test('reversed float depth keeps faces 1 cm apart apart at 1 km, depth24plus los
 test('buildVertices: triangles with flat outward normals and face colors', () => {
     const m = box({ color: '#ff8000' });
     const v = buildVertices(m);
-    assert.equal(v.length, 6 * 2 * 3 * 14, '6 quads = 12 triangles = 36 vertices');
+    assert.equal(v.length, 6 * 2 * 3 * 18, '6 quads = 12 triangles = 36 vertices');
     // first face is +z: normal (0,0,1), color (1, 0.502, 0)
     assert.deepEqual([...v.slice(3, 6)], [0, 0, 1]);
     assert.ok(Math.abs(v[7] - 128 / 255) < 1e-6 && v[6] === 1 && v[8] === 0);
     // every normal points away from the box center
-    for (let i = 0; i < v.length; i += 14) {
+    for (let i = 0; i < v.length; i += 18) {
         const out = v[i] * v[i + 3] + v[i + 1] * v[i + 4] + v[i + 2] * v[i + 5];
         assert.ok(out > 0, 'normal points outwards');
     }
@@ -125,27 +125,27 @@ test('smooth shading: shallow folds share normals, sharp corners stay sharp', ()
     // a material with soft 0 keeps its edges hard even when smoothing is on; soft 0.5 smooths them
     const hard = buildVertices({ ...mesh, faces: mesh.faces.map((f) => ({ ...f, mat: 'wood' })) }, { wood: { color: '#aa7744' } }, { smooth: 40 });
     const softer = buildVertices({ ...mesh, faces: mesh.faces.map((f) => ({ ...f, mat: 'skin' })) }, { skin: { color: '#e0a080', soft: 0.5 } }, { smooth: 40 });
-    const ridgeY = (v) => v[2 * 14 + 4]; // the ridge point of the first triangle: its normal's y
+    const ridgeY = (v) => v[2 * 18 + 4]; // the ridge point of the first triangle: its normal's y
     assert.ok(Math.abs(ridgeY(hard) - Math.cos(a)) < 1e-5, 'soft 0: the ridge stays a hard edge');
     assert.ok(ridgeY(softer) > 0.999, 'soft 0.5: the ridge is smoothed');
-    // and buildVertices carries it: 14 floats per vertex, the normal at 3..5
+    // and buildVertices carries it: 18 floats per vertex, the normal at 3..5
     const v = buildVertices(mesh, undefined, { smooth: 40 });
-    assert.equal(v.length % 14, 0);
+    assert.equal(v.length % 18, 0);
 });
-test('buildSkinVertices: the 14 floats of buildVertices, then the four strongest joints with weights adding to 1', async () => {
+test('buildSkinVertices: the 18 floats of buildVertices, then the four strongest joints with weights adding to 1', async () => {
     const { buildSkinVertices, buildVertices, SKIN_FLOATS, splitGlass } = await import('./gpu.js');
     const { box } = await import('./mesh.js');
     const m = box();
     const weights = m.positions.map((_, i) => [[1, 0.1], [2, 0.5], [3, 0.2], [4, 0.1], [5, 0.1 + i * 0.001]]);
     const s = buildSkinVertices([m], [weights]);
     const v = buildVertices(m);
-    assert.equal(s.length / SKIN_FLOATS, v.length / 14);
-    for (let k = 0; k < v.length / 14; k++) {
-        for (let f = 0; f < 14; f++)
-            assert.equal(s[k * SKIN_FLOATS + f], v[k * 14 + f]);
-        const w = s.subarray(k * SKIN_FLOATS + 18, k * SKIN_FLOATS + 22);
+    assert.equal(s.length / SKIN_FLOATS, v.length / 18);
+    for (let k = 0; k < v.length / 18; k++) {
+        for (let f = 0; f < 18; f++)
+            assert.equal(s[k * SKIN_FLOATS + f], v[k * 18 + f]);
+        const w = s.subarray(k * SKIN_FLOATS + 22, k * SKIN_FLOATS + 26);
         assert.ok(Math.abs(w[0] + w[1] + w[2] + w[3] - 1) < 1e-6);
-        assert.equal(s[k * SKIN_FLOATS + 14], 2); // the strongest joint first
+        assert.equal(s[k * SKIN_FLOATS + 18], 2); // the strongest joint first
     }
     assert.throws(() => buildSkinVertices([m], [weights.slice(1)]), /weights know/);
     assert.equal(splitGlass(s, SKIN_FLOATS).solid.length, s.length);

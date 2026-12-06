@@ -5,7 +5,7 @@
 // shading yet.
 
 export const name = '3draft' as const;
-export const version = '26.12.4001';
+export const version = '26.12.6001';
 
 export type { Vec3, Face, Mesh, Axes, ViewName, ViewSpec, Fit, Camera, Hit, Mark } from './types.js';
 export { box, extrude, merge, rotate, bounds, faceNormal, faceCenter } from './mesh.js';
@@ -44,7 +44,7 @@ export { createGl } from './gl.js';
 export type { Gpu, GpuLight, GpuMaterial, GpuRenderOptions, GpuSkin, GpuScreen, GpuXrEye, Instance, Pixels } from './gpu.js';
 export { renderView, renderViews, renderSheet } from './svg.js';
 export type { RenderOptions } from './svg.js';
-export { surfaceOf, DEFAULTS as MATERIAL_DEFAULTS } from './material.js';
+export { surfaceOf, procOf, PROCEDURALS, PROCEDURAL_DEFAULTS, DEFAULTS as MATERIAL_DEFAULTS } from './material.js';
 export type { Material, Palette, Surface } from './material.js';
 export { displayVersion } from './version.js';
 
