@@ -31,7 +31,8 @@ test('handshake, tool list, a modelling session over stdio', async () => {
     const init = await s.rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } });
     assert.equal(init.id, 1);
     assert.equal(init.result.protocolVersion, '2025-06-18');
-    assert.deepEqual(init.result.capabilities, { tools: {} });
+    assert.deepEqual(init.result.capabilities, { tools: {}, resources: {} });
+    assert.match(init.result.instructions, /responsible/);
     assert.equal(init.result.serverInfo.name, '3draft');
     assert.match(init.result.instructions, /render/);
 

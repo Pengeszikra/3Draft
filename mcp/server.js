@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { createScene } from './scene.js';
 import { startLive } from './live.js';
+import { LEGAL_NOTE, legalResources, readLegal } from './legal.js';
 import { version } from '../dist/index.js';
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -19,6 +20,7 @@ const INSTRUCTIONS = [
   'With a viewer open you can also steer it: view_example loads a bundled scene (deepsky: 1000 galaxies, 400 black holes, 3000 stars; stars, milkyway, globe, bridge...),',
   'view_target aims at an object by name, view_camera puts the eye somewhere (light years in a star map), view_vehicle switches starship / car / none, view_state reads what it shows.',
   'Name objects after what they are ("seat", "leg_fl") so you can transform, recolor and remove them later.',
+  LEGAL_NOTE,
 ].join(' ');
 
 const reply = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
@@ -47,7 +49,7 @@ export const serve = (input = process.stdin, { live = process.env['3DRAFT_LIVE']
           id,
           result: {
             protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
-            capabilities: { tools: {} },
+            capabilities: { tools: {}, resources: {} },
             serverInfo: { name: '3draft', version },
             instructions: INSTRUCTIONS,
           },
@@ -55,6 +57,12 @@ export const serve = (input = process.stdin, { live = process.env['3DRAFT_LIVE']
       }
       case 'ping':
         return reply({ id, result: {} });
+      case 'resources/list':
+        return reply({ id, result: { resources: legalResources() } });
+      case 'resources/read': {
+        const r = readLegal(params?.uri);
+        return r ? reply({ id, result: r }) : error(id, -32002, 'resource not found');
+      }
       case 'tools/list':
         return reply({ id, result: { tools: scene.list() } });
       case 'tools/call': {
