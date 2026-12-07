@@ -66,7 +66,7 @@ Keys: ← → a step, Home / End the beginning / the end (Space stays the speed 
 |---|---|
 | W A S D R F | Fly forward, left, back, right, up, down; every press is one speed step |
 | Space | Speed zero |
-| Arrow keys | Rotate the view in steps; drag does the same |
+| Arrow keys | The same as W A S D (in the edit mode they fly, as Shift+W A S D; in the Enter box, the help, a text field and a move under way they stay arrows) |
 | T | Target the object under the cross; the camera keeps looking at it |
 | Enter | Find a target: a box opens in the middle of the screen (meanwhile the ship holds still: nothing moves until you take a target or close the box); type part of a name (case and accents do not matter) or what it is: **planet**, **moon**, **star**, **white dwarf**, **black hole**, **galaxy**, **spiral galaxy**, **exoplanet**, **hot gas giant**, **rocky**, **constellation** (with the figures on) and so on; the nearest come first, each with its kind beside the name; ↑↓ choose, Enter targets it, Esc closes |
 | Tab / Shift+Tab | Next / previous target: first the objects in view, starting with the one nearest the middle of the screen, then the rest (nearest first) |
