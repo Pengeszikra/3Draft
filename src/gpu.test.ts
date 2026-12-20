@@ -181,3 +181,36 @@ test('buildScreenQuads: two triangles per screen, corners TL TR BR BL with their
   assert.deepEqual(vert(6), [-1, 1, 0, 0, 0.25]); // the second screen shows the middle band
   assert.deepEqual(vert(8), [1, -1, 0, 1, 0.75]);
 });
+
+test('smooth shading: points at the same place weld, a soft-0 face stays hard, a big mesh is quick', () => {
+  // a grid of gently bent quads, every quad with its own copies of its corners (nothing shared by index)
+  const N = 60;
+  const positions: [number, number, number][] = [];
+  const faces: { v: number[]; mat?: string }[] = [];
+  const at = (i: number, j: number): [number, number, number] => [i / N, 0.15 * Math.sin((3 * i) / N) * Math.cos((2 * j) / N), j / N];
+  for (let i = 0; i < N; i++)
+    for (let j = 0; j < N; j++) {
+      const b = positions.length;
+      positions.push(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+      faces.push({ v: [b, b + 1, b + 2, b + 3], mat: i === 0 && j === 0 ? 'hard' : 'skin' });
+    }
+  const mesh = { positions, faces } as never;
+  const palette = { skin: { color: '#cc9977', soft: 0.6 }, hard: { color: '#cc9977', soft: 0 } } as never;
+  const t0 = performance.now();
+  const v = buildVertices(mesh, palette, { smooth: 40 });
+  const ms = performance.now() - t0;
+  assert.equal(v.length, N * N * 6 * 24);
+  // the inner point (i, j) = (30, 30) is a corner of four quads: they all get one normal there
+  const normalAt = (face: number, corner: number) => {
+    const k = [0, 1, 2, 0, 2, 3].indexOf(corner); // (the fan: corner -> its first vertex in the two triangles)
+    const o = (face * 6 + k) * 24;
+    return [v[o + 3], v[o + 4], v[o + 5]];
+  };
+  const f = (i: number, j: number) => i * N + j;
+  const ns = [normalAt(f(30, 30), 0), normalAt(f(29, 30), 3), normalAt(f(29, 29), 2), normalAt(f(30, 29), 1)];
+  for (const n of ns) for (let c = 0; c < 3; c++) assert.ok(Math.abs(n[c] - ns[0][c]) < 1e-6, 'welded by position');
+  // the soft-0 face keeps its own flat normal at every corner
+  const h = [0, 1, 2, 3].map((c) => normalAt(0, c));
+  for (const n of h) for (let c = 0; c < 3; c++) assert.ok(Math.abs(n[c] - h[0][c]) < 1e-6, 'hard face: flat');
+  assert.ok(ms < 2000, `3600 quads smoothed in ${ms.toFixed(0)} ms`);
+});

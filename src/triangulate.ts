@@ -8,14 +8,17 @@ import { faceNormal } from './mesh.js';
 export type Tri = [number, number, number];
 
 const fan = (n: number): Tri[] => Array.from({ length: Math.max(0, n - 2) }, (_, j): Tri => [0, j + 1, j + 2]);
+const FANS: Tri[][] = [];
+/** The fan of n corners, made once per n (read only: the same arrays every time). */
+export const fanOf = (n: number): readonly Tri[] => (FANS[n] ??= fan(n));
 
 /** Indices into `pts`, three per triangle, `pts.length - 2` triangles. */
 export const triangulate = (pts: Vec3[]): Tri[] => {
   const n = pts.length;
-  if (n <= 3) return fan(n);
+  if (n <= 3) return fanOf(n) as Tri[];
   const nrm = faceNormal(pts);
   const big = Math.max(Math.abs(nrm[0]), Math.abs(nrm[1]), Math.abs(nrm[2]));
-  if (big < 1e-12) return fan(n); // no plane to speak of: nothing better than the fan
+  if (big < 1e-12) return fanOf(n) as Tri[]; // no plane to speak of: nothing better than the fan
   // the plane is dropped to 2D along the normal's biggest axis; `sign` keeps the polygon counter-clockwise there
   const axis = big === Math.abs(nrm[0]) ? 0 : big === Math.abs(nrm[1]) ? 1 : 2;
   const [iu, iv] = axis === 0 ? [1, 2] : axis === 1 ? [2, 0] : [0, 1];
@@ -27,7 +30,7 @@ export const triangulate = (pts: Vec3[]): Tri[] => {
   const eps = 1e-12 * scale * scale;
   let convex = true;
   for (let i = 0; i < n && convex; i++) if (turn(i, (i + 1) % n, (i + 2) % n) < -eps) convex = false;
-  if (convex) return fan(n);
+  if (convex) return fanOf(n) as Tri[];
 
   const inside = (p: number, a: number, b: number, c: number) => {
     // on or in the triangle (a, b, c), which is counter-clockwise; corners at the same place as a, b or c do not count
