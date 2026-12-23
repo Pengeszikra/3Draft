@@ -56,3 +56,28 @@ test('a letter is plain solid: the bars are fused, the sides are whole', () => {
     assert.equal(health(t).parts.length, 1, ch);
   }
 });
+
+// (Q is left out: its tail hangs below the line, as a comma does)
+test('no corner pokes out: slanted strokes stay in the letter box, level at its top and bottom', () => {
+  const fr = { origin: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], normal: [0, 0, 1], height: 5 } as Parameters<typeof textMesh>[1];
+  for (const ch of 'ABCDEFGHIJKLMNOPRSTUVWXYZ0123456789/') {
+    const t = textMesh(ch, fr);
+    const w = ch === 'M' ? 4 : ch === 'W' ? 5 : 3;
+    const h = health(t);
+    assert.ok(h.allSolid && h.skippedFaces === 0, `${ch}: closed`);
+    assert.equal(h.parts.length, 1, `${ch}: one solid`);
+    const xs = t.positions.map((p) => p[0]);
+    const ys = t.positions.map((p) => p[1]);
+    assert.ok(Math.min(...xs) > -1e-3 && Math.max(...xs) < w + 1e-3, `${ch}: as wide as its box`);
+    assert.ok(Math.abs(Math.min(...ys)) < 1e-6 && Math.abs(Math.max(...ys) - 5) < 1e-6, `${ch}: exactly as high as the letter`);
+  }
+});
+
+test('the next letter starts after a wide one', () => {
+  const fr = { origin: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], normal: [0, 0, 1], height: 5 } as Parameters<typeof textMesh>[1];
+  for (const [ch, w] of [['M', 4], ['W', 5], ['H', 3]] as const) {
+    const one = textMesh(ch, fr).positions.length;
+    const next = textMesh(`${ch}I`, fr).positions.slice(one).map((p) => p[0]);
+    assert.ok(Math.abs(Math.min(...next) - (w + 1)) < 1e-6, ch);
+  }
+});

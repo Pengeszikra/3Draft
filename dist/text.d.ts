@@ -1,6 +1,6 @@
 import type { Mesh, Vec3 } from './types.js';
 type Pt = [number, number];
-/** The font: x 0..2, y 0..4 (the centre line of the strokes); accents rise above 4. */
+/** The font: x 0..2 (M 0..3, W 0..4), y 0..4 (the centre line of the strokes); accents rise above 4. */
 export declare const GLYPHS: Record<string, Pt[][]>;
 /** Grid units: the centre line is 4 high, the stroke 1: the letter is 5 high, so the stroke is 20 % of it. */
 export declare const STROKE = 0.2;
@@ -28,6 +28,6 @@ export interface TextOptions {
 export declare const mergeFlat: (mesh: Mesh, { edge }?: {
     edge?: (u: number, v: number) => boolean;
 }) => Mesh;
-/** The text as one mesh: every stroke a bar of stroke × stroke section standing out of the face by the stroke width. */
+/** The text as one mesh: every letter one closed solid, standing out of the face by the stroke width. */
 export declare const textMesh: (text: string, frame: TextFrame, { mat, color }?: TextOptions) => Mesh;
 export {};

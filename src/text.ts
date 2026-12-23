@@ -1,17 +1,17 @@
-// Text as a model: a minimalist, blocky stroke font drawn on a 2 x 4 grid, every stroke a straight wooden wedge-simple bar.
+// Text as a model: a minimalist, blocky stroke font drawn on a 2 x 4 grid, every stroke a straight bar, mitred where
+// two meet and cut level where a slanted one ends: no corner pokes out of the letter.
 // The stroke is 20 % of the letter height (and so is the depth the letters stand out from the face).
 // Glyphs are data: lists of poly-lines; a poly-line of one point is a dot. Unknown characters are skipped, lower case is upper case.
 
 import { add, cross, dot, norm, scale, sub } from './vec.js';
-import { box, faceNormal, merge } from './mesh.js';
-import { health, union } from './csg.js';
+import { faceNormal, merge } from './mesh.js';
 import type { Mesh, Vec3 } from './types.js';
 
 type Pt = [number, number];
 const G = (...lines: Pt[][]): Pt[][] => lines;
 const O_: Pt[] = [[0, 0], [0, 4], [2, 4], [2, 0], [0, 0]];
 
-/** The font: x 0..2, y 0..4 (the centre line of the strokes); accents rise above 4. */
+/** The font: x 0..2 (M 0..3, W 0..4), y 0..4 (the centre line of the strokes); accents rise above 4. */
 export const GLYPHS: Record<string, Pt[][]> = {
   A: G([[0, 0], [0, 4], [2, 4], [2, 0]], [[0, 2], [2, 2]]),
   B: G(O_, [[0, 2], [2, 2]]),
@@ -25,22 +25,22 @@ export const GLYPHS: Record<string, Pt[][]> = {
   J: G([[2, 4], [2, 0], [0, 0], [0, 1]]),
   K: G([[0, 0], [0, 4]], [[2, 4], [0, 2], [2, 0]]),
   L: G([[0, 4], [0, 0], [2, 0]]),
-  M: G([[0, 0], [0, 4], [1, 2], [2, 4], [2, 0]]),
+  M: G([[0, 0], [0, 4], [1.5, 1.5], [3, 4], [3, 0]]),
   N: G([[0, 0], [0, 4], [2, 0], [2, 4]]),
   O: G(O_),
   P: G([[0, 0], [0, 4], [2, 4], [2, 2], [0, 2]]),
-  Q: G(O_, [[1, 1], [2, 0]]),
+  Q: G(O_, [[1, 0], [1.5, -1]]),
   R: G([[0, 0], [0, 4], [2, 4], [2, 2], [0, 2]], [[1, 2], [2, 0]]),
   S: G([[2, 4], [0, 4], [0, 2], [2, 2], [2, 0], [0, 0]]),
   T: G([[0, 4], [2, 4]], [[1, 4], [1, 0]]),
   U: G([[0, 4], [0, 0], [2, 0], [2, 4]]),
   V: G([[0, 4], [1, 0], [2, 4]]),
-  W: G([[0, 4], [0.5, 0], [1, 2], [1.5, 0], [2, 4]]),
+  W: G([[0, 4], [1, 0], [2, 3], [3, 0], [4, 4]]),
   X: G([[0, 4], [2, 0]], [[0, 0], [2, 4]]),
   Y: G([[0, 4], [1, 2], [2, 4]], [[1, 2], [1, 0]]),
   Z: G([[0, 4], [2, 4], [0, 0], [2, 0]]),
   '0': G(O_, [[0, 0], [2, 4]]),
-  '1': G([[0, 3], [1, 4], [1, 0]]),
+  '1': G([[0.25, 3], [1, 4], [1, 0]]),
   '2': G([[0, 4], [2, 4], [2, 2], [0, 2], [0, 0], [2, 0]]),
   '3': G([[0, 4], [2, 4], [2, 0], [0, 0]], [[0, 2], [2, 2]]),
   '4': G([[0, 4], [0, 2], [2, 2]], [[2, 4], [2, 0]]),
@@ -63,7 +63,7 @@ export const GLYPHS: Record<string, Pt[][]> = {
 };
 // Hungarian (and other) accents: a letter plus a mark above it
 const ACUTE: Pt[][] = G([[0.7, 5.4], [1.3, 6.4]]);
-const DOUBLE: Pt[][] = G([[0, 5.4], [0.6, 6.4]], [[1.4, 5.4], [2, 6.4]]);
+const DOUBLE: Pt[][] = G([[0.12, 5.4], [0.32, 6.4]], [[1.68, 5.4], [1.88, 6.4]]);
 const DOTS: Pt[][] = G([[0, 5.6]], [[2, 5.6]]);
 const ACCENTS: Record<string, [string, Pt[][]]> = {
   Á: ['A', ACUTE], É: ['E', ACUTE], Í: ['I', ACUTE], Ó: ['O', ACUTE], Ú: ['U', ACUTE],
@@ -73,8 +73,12 @@ const ACCENTS: Record<string, [string, Pt[][]]> = {
 /** Grid units: the centre line is 4 high, the stroke 1: the letter is 5 high, so the stroke is 20 % of it. */
 export const STROKE = 0.2;
 const CELL_H = 5;
-const ADVANCE = 4; // 3 wide letter + 1 gap
+const ADVANCE = 4; // 3 wide letter + 1 gap (a wider letter: as much more)
 const SPACE = 3;
+const HALF = 0.5; // half a stroke
+/** The letters wider than the grid's 2 (their centre lines run to this x). */
+const WIDTHS: Record<string, number> = { M: 3, W: 4 };
+const widthOf = (ch: string): number => WIDTHS[ch] ?? 2;
 
 export interface TextFrame {
   /** The lower left corner of the first letter. */
@@ -192,55 +196,199 @@ export const mergeFlat = (mesh: Mesh, { edge }: { edge?: (u: number, v: number) 
   return { positions: P, faces: faces.map(({ n: _n, ...f }) => f) };
 };
 
-/** The bars of one letter fused into plain closed solids (no bar showing through another); if the fusing fails, the loose bars. */
-const solid = (bars: Mesh[]): Mesh => {
-  if (bars.length < 2) return merge(...bars);
-  try {
-    let m = bars[0]!;
-    for (const b of bars.slice(1)) m = union(m, b);
-    const h = health(m);
-    if (h.allSolid && h.skippedFaces === 0) return mergeFlat(m);
-  } catch {
-    /* fall through */
-  }
-  return merge(...bars);
+// --- a letter's outline -------------------------------------------------------------------------------------------------------
+// Worked out in the plane, in grid units, then raised: every stroke is a convex polygon, cut so that nothing pokes out of the letter.
+
+/** The part of a convex polygon where n · p <= c. */
+const clip = (poly: Pt[], [nx, ny]: Pt, c: number): Pt[] => {
+  const out: Pt[] = [];
+  poly.forEach((p, i) => {
+    const q = poly[(i + 1) % poly.length]!;
+    const sp = nx * p[0] + ny * p[1] - c;
+    const sq = nx * q[0] + ny * q[1] - c;
+    if (sp <= EPS) out.push(p);
+    if ((sp < -EPS && sq > EPS) || (sp > EPS && sq < -EPS)) {
+      const t = sp / (sp - sq);
+      out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    }
+  });
+  return out;
+};
+const EPS = 1e-9;
+const area = (poly: Pt[]): number => poly.reduce((sum, p, i) => sum + p[0] * poly[(i + 1) % poly.length]![1] - poly[(i + 1) % poly.length]![0] * p[1], 0) / 2;
+const samePt = (a: Pt, b: Pt): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-7;
+const unit = (a: Pt, b: Pt): Pt => {
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
 };
 
-/** The text as one mesh: every stroke a bar of stroke × stroke section standing out of the face by the stroke width. */
+/**
+ * A slanted stroke that ends free is cut level, half a stroke past its end (upright when it lies flatter than 45 degrees). A level cut
+ * is wider than the stroke, so the end moves in until the cut fits the letter's width.
+ */
+const fitEnds = (line: Pt[], width: number): Pt[] => {
+  const pts = line.map((p): Pt => [...p]);
+  if (pts.length < 2 || samePt(pts[0]!, pts.at(-1)!)) return pts;
+  for (let round = 0; round < 200; round++) {
+    for (const [e, o] of [[0, 1], [pts.length - 1, pts.length - 2]] as const) {
+      const from = pts[o]!;
+      const [dx, dy] = unit(from, pts[e]!);
+      if (Math.abs(dx) < EPS || Math.abs(dy) < Math.abs(dx) - EPS) continue;
+      const wide = HALF / Math.abs(dy);
+      const past = (dx / Math.abs(dy)) * HALF; // how far the centre line drifts between the end and the cut
+      const x = line[e]![0];
+      pts[e]![0] = Math.min(width + HALF - wide - past, Math.max(-HALF + wide - past, x));
+    }
+  }
+  return pts;
+};
+
+/** The strokes of a poly-line as convex polygons: mitred where two meet, no corner further out than half a stroke. */
+const strokePolys = (line: Pt[], width: number): Pt[][] => {
+  if (line.length === 1) {
+    const [x, y] = line[0]!;
+    return [[[x - HALF, y - HALF], [x + HALF, y - HALF], [x + HALF, y + HALF], [x - HALF, y + HALF]]];
+  }
+  const pts = fitEnds(line, width);
+  const last = pts.length - 1;
+  const closed = samePt(pts[0]!, pts[last]!);
+  const out: Pt[][] = [];
+  for (let i = 0; i < last; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const d = unit(a, b);
+    const side: Pt = [-d[1] * HALF, d[0] * HALF];
+    const R = 4; // long enough for every cut below
+    const at = (p: Pt, along: number, k: number): Pt => [p[0] + d[0] * along + side[0] * k, p[1] + d[1] * along + side[1] * k];
+    let poly: Pt[] = [at(a, -R, -1), at(b, R, -1), at(b, R, 1), at(a, -R, 1)];
+    const end = (v: Pt, dir: Pt, next: Pt | undefined): void => {
+      // no further than half a stroke past the point, along x and along y
+      const slantFree = !next && Math.abs(dir[0]) > EPS && Math.abs(dir[1]) > EPS;
+      const level = Math.abs(dir[1]) >= Math.abs(dir[0]) - EPS;
+      if (Math.abs(dir[0]) > EPS && !(slantFree && level)) poly = clip(poly, [-Math.sign(dir[0]), 0], -Math.sign(dir[0]) * v[0] + HALF);
+      if (Math.abs(dir[1]) > EPS && !(slantFree && !level)) poly = clip(poly, [0, -Math.sign(dir[1])], -Math.sign(dir[1]) * v[1] + HALF);
+      if (!next) return;
+      // the mitre: this stroke's side of the line halfway between the two
+      const o = unit(v, next);
+      const m: Pt = [o[0] - dir[0], o[1] - dir[1]];
+      poly = clip(poly, m, m[0] * v[0] + m[1] * v[1]);
+    };
+    end(a, d, i > 0 ? pts[i - 1] : closed ? pts[last - 1] : undefined);
+    end(b, [-d[0], -d[1]], i + 1 < last ? pts[i + 2] : closed ? pts[1] : undefined);
+    out.push(poly);
+  }
+  return out;
+};
+
+/** Convex polygons that may overlap -> convex polygons that only touch, over the same area. */
+const disjoint = (polys: Pt[][]): Pt[][] => {
+  const done: Pt[][] = [];
+  for (const p of polys) {
+    let rest = [p];
+    for (const q of done.slice()) {
+      const next: Pt[][] = [];
+      for (const r of rest) {
+        let inside = r;
+        const cut: Pt[][] = [];
+        for (let i = 0; i < q.length && inside.length > 2; i++) {
+          const a = q[i]!;
+          const b = q[(i + 1) % q.length]!;
+          const [ux, uy] = unit(a, b);
+          const n: Pt = [uy, -ux]; // outward: the polygons run counter-clockwise
+          const c = n[0] * a[0] + n[1] * a[1];
+          cut.push(clip(inside, [-n[0], -n[1]], -c));
+          inside = clip(inside, n, c);
+        }
+        const apart = inside.length < 3 || area(inside) < 1e-8;
+        next.push(...(apart ? [r] : cut.filter((k) => k.length > 2 && area(k) > 1e-8)));
+      }
+      rest = next;
+    }
+    done.push(...rest);
+  }
+  return done;
+};
+
+/** One letter in grid units: a closed solid, z 0..1, its faces convex and as few as the merging finds. */
+const solidGlyph = (lines: Pt[][], width: number): Mesh => {
+  const P: Pt[] = [];
+  const idx = (p: Pt): number => {
+    const k = P.findIndex((q) => samePt(p, q));
+    return k < 0 ? P.push(p) - 1 : k;
+  };
+  let cells = disjoint(lines.flatMap((l) => strokePolys(l, width))).map((c) => c.map(idx).filter((v, i, a) => v !== a[(i + 1) % a.length]));
+  // the points of a neighbour that lie on an edge become corners of it: the solid is closed edge to edge
+  cells = cells.map((c) =>
+    c.flatMap((u, i) => {
+      const a = P[u]!;
+      const b = P[c[(i + 1) % c.length]!]!;
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const [ux, uy] = unit(a, b);
+      const on = P.map((p, k) => ({ k, t: (p[0] - a[0]) * ux + (p[1] - a[1]) * uy, off: Math.abs((p[0] - a[0]) * uy - (p[1] - a[1]) * ux) }))
+        .filter((q) => q.off < 1e-7 && q.t > 1e-7 && q.t < l - 1e-7)
+        .sort((x, y) => x.t - y.t);
+      return [u, ...on.map((q) => q.k)];
+    }),
+  );
+  cells = mergeFlat({ positions: P.map((p): Vec3 => [p[0], p[1], 0]), faces: cells.map((v) => ({ v, color: '' })) }).faces.map((f) => f.v);
+  // a point that is no corner anywhere goes
+  const corner = new Set<number>();
+  for (const c of cells)
+    c.forEach((v, i) => {
+      const a = unit(P[c[(i + c.length - 1) % c.length]!]!, P[v]!);
+      const b = unit(P[v]!, P[c[(i + 1) % c.length]!]!);
+      if (Math.abs(a[0] * b[1] - a[1] * b[0]) > 1e-7) corner.add(v);
+    });
+  cells = cells.map((c) => c.filter((v) => corner.has(v)));
+  const used = [...corner];
+  const at = new Map(used.map((v, i) => [v, i]));
+  const n = used.length;
+  const positions = [0, 1].flatMap((z) => used.map((v): Vec3 => [P[v]![0], P[v]![1], z]));
+  const faces: Mesh['faces'] = [];
+  const edges = new Set(cells.flatMap((c) => c.map((v, i) => `${v},${c[(i + 1) % c.length]}`)));
+  for (const c of cells) {
+    const v = c.map((k) => at.get(k)!);
+    faces.push({ v: v.map((k) => k + n), color: '' }, { v: [...v].reverse(), color: '' });
+    c.forEach((p, i) => {
+      const q = c[(i + 1) % c.length]!;
+      if (!edges.has(`${q},${p}`)) faces.push({ v: [at.get(p)!, at.get(q)!, at.get(q)! + n, at.get(p)! + n], color: '' });
+    });
+  }
+  return mergeFlat({ positions, faces });
+};
+
+const built = new Map<string, Mesh>();
+const glyphMesh = (ch: string): Mesh | null => {
+  const key = ch.toUpperCase();
+  const lines = strokesOf(key).flatMap((part) => part.lines);
+  if (!lines.length) return null;
+  const known = built.get(key);
+  if (known) return known;
+  const m = solidGlyph(lines, widthOf(key));
+  built.set(key, m);
+  return m;
+};
+
+/** The text as one mesh: every letter one closed solid, standing out of the face by the stroke width. */
 export const textMesh = (text: string, frame: TextFrame, { mat, color = '#c8c8c8' }: TextOptions = {}): Mesh => {
   const s = frame.height / CELL_H; // world units per grid unit
   const letters: Mesh[] = [];
   let x = 0;
-  const half = 0.5; // the outer edge of the letter starts half a stroke before the centre line
   for (const ch of text) {
     if (ch === ' ') {
       x += SPACE;
       continue;
     }
-    const bars: Mesh[] = [];
-    for (const part of strokesOf(ch)) {
-      for (const line of part.lines) {
-        const pts = line.length === 1 ? [line[0]!, line[0]!] : line;
-        for (let i = 0; i + 1 < pts.length; i++) {
-          const [ax, ay] = pts[i]!;
-          const [bx, by] = pts[i + 1]!;
-          const dx = bx - ax;
-          const dy = by - ay;
-          const len = Math.hypot(dx, dy);
-          const dir: Vec3 = len ? add(scale(frame.right, dx / len), scale(frame.up, dy / len)) : frame.right;
-          const ez = frame.normal;
-          const ey = cross(ez, dir);
-          const cx = x + half + (ax + bx) / 2;
-          const cy = half + (ay + by) / 2;
-          const at = add(add(add(frame.origin, scale(frame.right, cx * s)), scale(frame.up, cy * s)), scale(ez, (1 * s) / 2));
-          const bar = box({ size: [(len + 1) * s, s, s], at, axes: [dir, ey, ez], color });
-          if (mat) bar.faces.forEach((f) => (f.mat = mat));
-          bars.push(bar);
-        }
-      }
-    }
-    letters.push(solid(bars));
-    x += ADVANCE;
+    const g = glyphMesh(ch);
+    if (g)
+      letters.push({
+        // the outer edge of the letter starts half a stroke before the centre line
+        positions: g.positions.map(([px, py, pz]) =>
+          add(add(add(frame.origin, scale(frame.right, (x + HALF + px) * s)), scale(frame.up, (HALF + py) * s)), scale(frame.normal, pz * s)),
+        ),
+        faces: g.faces.map((f) => ({ v: [...f.v], color, ...(mat ? { mat } : {}) })),
+      });
+    x += ADVANCE + widthOf(ch.toUpperCase()) - 2;
   }
   return merge(...letters);
 };
