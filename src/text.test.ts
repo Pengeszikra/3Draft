@@ -62,7 +62,7 @@ test('no corner pokes out: slanted strokes stay in the letter box, level at its 
   const fr = { origin: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], normal: [0, 0, 1], height: 5 } as Parameters<typeof textMesh>[1];
   for (const ch of 'ABCDEFGHIJKLMNOPRSTUVWXYZ0123456789/') {
     const t = textMesh(ch, fr);
-    const w = ch === 'M' ? 4 : ch === 'W' ? 5 : 3;
+    const w = ch === 'M' ? 4 : ch === 'W' ? 5 : ch === '1' ? 2 : 3;
     const h = health(t);
     assert.ok(h.allSolid && h.skippedFaces === 0, `${ch}: closed`);
     assert.equal(h.parts.length, 1, `${ch}: one solid`);
@@ -73,9 +73,9 @@ test('no corner pokes out: slanted strokes stay in the letter box, level at its 
   }
 });
 
-test('the next letter starts after a wide one', () => {
+test('the next letter starts one unit after this one, wide or narrow', () => {
   const fr = { origin: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], normal: [0, 0, 1], height: 5 } as Parameters<typeof textMesh>[1];
-  for (const [ch, w] of [['M', 4], ['W', 5], ['H', 3]] as const) {
+  for (const [ch, w] of [['M', 4], ['W', 5], ['H', 3], ['1', 2], ['.', 1], ['!', 1]] as const) {
     const one = textMesh(ch, fr).positions.length;
     const next = textMesh(`${ch}I`, fr).positions.slice(one).map((p) => p[0]);
     assert.ok(Math.abs(Math.min(...next) - (w + 1)) < 1e-6, ch);
